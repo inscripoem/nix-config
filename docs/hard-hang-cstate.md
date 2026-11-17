@@ -270,6 +270,7 @@ that sets it:
 | `idle=nomwait` | `hosts/briefcase/default.nix` | Avoid MONITOR/MWAIT idle, the mechanism blamed in the July 2026 H410 diagnosis |
 | `rcu_nocbs=0-15` | `hosts/briefcase/default.nix` | Offload RCU callbacks from all 16 CPUs |
 | `iommu=off` | `hosts/briefcase/default.nix` | Disable DMA remapping. Renamed from the silently-ignored `iommu=disable` on 2026-11-08 — `disable` is not a valid value, so no IOMMU was ever configured from this entry either way |
+| `pcie_port_pm=off` | `hosts/briefcase/default.nix` | Disable runtime PM on PCIe ports (2026-11-12). `00:06.0` (CPU-side M.2) still reported `power/control=auto` after `pcie_aspm=off`, so this closes the last port-level channel. Caveat: both root ports showed `runtime_suspended_time = 0` for the whole boot, so they were never autosuspending and the parameter is expected to be inert here; it is `__setup()`-style (`pcie_port_pm_setup` in `/proc/kallsyms`), not a `/sys/module` parameter |
 | `i915.enable_guc=3` | `hosts/briefcase/gpu/intel-arc-a380.nix` | GuC submission + HuC; also enables SLPC and context-level reset |
 | `i915.enable_dc=0` | `hosts/briefcase/gpu/intel-arc-a380.nix` | Keep the display out of DC3/5/6 |
 | `i915.disable_power_well=0` | `hosts/briefcase/gpu/intel-arc-a380.nix` | Keep display power wells powered |
