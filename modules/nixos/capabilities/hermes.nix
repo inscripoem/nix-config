@@ -198,25 +198,41 @@ let
     exec ${hermes}/bin/hermes ${hermesConfigFile} "capture=${greeterCapture}" "$@"
   '';
 
-  # Watchdog for the startup hang: either service occasionally hangs
-  # mid-init without exiting (port 47984 never binds), so Restart=on-
-  # failure never fires and the host is unreachable from clients until
-  # manual intervention. A timer-driven health check restarts whichever
-  # service is active, portless past 120s (normal init finishes in under
-  # a minute). Inactive services are left alone — auto-restarting cannot
-  # fix a broken unit, and the user unit's startLimit (5 per 500s) bounds
-  # the restart loop; after it trips the watchdog sees a failed unit and
-  # stands down.
+  # Watchdog for two failure modes: the startup hang (either service
+  # hangs mid-init without exiting — port 47984 never binds) and the
+  # HTTPS accept-loop wedge (the listener stays bound but stops accepting,
+  # so TLS handshakes go unanswered while 47989/47990 keep working;
+  # observed 2026-11-17 21:59–22:18). In both cases Restart=on-failure
+  # never fires and the host is unreachable until manual intervention.
+  #
+  # The health signal is a completed TLS handshake on 47984, not a bare
+  # TCP connect: when the accept loop wedges, the kernel still finishes
+  # the three-way handshake into the listen backlog, so /dev/tcp reports
+  # the port as open. The pairing port requires a client certificate
+  # (OpenSSL answers "alert certificate required"), but it prints
+  # CONNECTION ESTABLISHED after the ServerHello, which is enough to
+  # prove the accept path is alive.
+  #
+  # A timer-driven health check restarts whichever service is active,
+  # unready past 120s (normal init finishes in under a minute). Inactive
+  # services are left alone — auto-restarting cannot fix a broken unit,
+  # and the user unit's startLimit (5 per 500s) bounds the restart loop;
+  # after it trips the watchdog sees a failed unit and stands down.
   hermesWatchdog = pkgs.writeShellScript "hermes-watchdog" ''
     set -u
 
-    port_open() { (exec 3<>/dev/tcp/127.0.0.1/47984) 2>/dev/null; }
+    tls_ready() {
+      ${pkgs.coreutils}/bin/timeout -k 2 5 \
+        ${lib.getBin pkgs.openssl}/bin/openssl s_client \
+        -connect 127.0.0.1:47984 -brief </dev/null 2>&1 \
+        | ${pkgs.gnugrep}/bin/grep -q "CONNECTION ESTABLISHED"
+    }
 
-    # $1 = unit name; 0 when it is active, portless, and stale (>120s
+    # $1 = unit name; 0 when it is active, unready, and stale (>120s
     # since activation).
     service_hung() {
       systemctl is-active --quiet "$1" || return 1
-      port_open && return 1
+      tls_ready && return 1
       local enter now age
       enter=$(systemctl show "$1" -p ActiveEnterTimestampMonotonicUSec --value)
       [ -n "$enter" ] && [ "$enter" -gt 0 ] || return 1
@@ -229,13 +245,13 @@ let
     # its ExecStartPre, which stops a stray greeter.
     if systemctl --user is-active --quiet hermes.service; then
       if service_hung hermes.service; then
-        echo "watchdog: hermes hung portless past 120s, restarting"
+        echo "watchdog: hermes unready past 120s (47984 TLS handshake failed), restarting"
         systemctl --user restart hermes.service
       fi
       exit 0
     fi
     if service_hung hermes-greeter.service; then
-      echo "watchdog: hermes-greeter hung portless past 120s, restarting"
+      echo "watchdog: hermes-greeter unready past 120s (47984 TLS handshake failed), restarting"
       # Allowed without a password by the polkit rule above.
       systemctl restart hermes-greeter.service
     fi

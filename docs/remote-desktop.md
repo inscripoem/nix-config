@@ -194,14 +194,33 @@ lines after changing capture or output settings.
 **Startup hang**: either service can hang mid-init without exiting (port
 47984 never binds), so `Restart=on-failure` never fires. A timer-driven
 watchdog (`hermes-watchdog.timer`, every 2 min) restarts whichever
-service — user or greeter — is active, portless, and older than 120 s.
-Recovery is automatic within ~4 min; the journal line to look for is
-`watchdog: ... hung portless past 120s, restarting`. Manual recovery:
-`systemctl --user start hermes`. A service that is *inactive* is left
-alone by design — auto-restarting cannot fix a broken unit; check the
-unit file and the last evaluation instead. After the greeter wrapper
-exits 1 (no Wayland socket), `hermes-greeter` stays *failed* by design
-(`RestartPreventExitStatus = 1`) until the handoff starts it.
+service — user or greeter — is active, unready, and older than 120 s.
+"Ready" means a TLS handshake with 47984 completes: the pairing port
+requires a client certificate, so the probe looks for OpenSSL's
+`CONNECTION ESTABLISHED` rather than a successful request. A bare TCP
+connect is not sufficient — see the accept-loop wedge below. Recovery is
+automatic within ~4 min; the journal line to look for is
+`watchdog: ... unready past 120s (47984 TLS handshake failed), restarting`.
+Manual recovery: `systemctl --user restart hermes`. A service that is
+*inactive* is left alone by design — auto-restarting cannot fix a broken
+unit; check the unit file and the last evaluation instead. After the
+greeter wrapper exits 1 (no Wayland socket), `hermes-greeter` stays
+*failed* by design (`RestartPreventExitStatus = 1`) until the handoff
+starts it.
+
+**HTTPS accept-loop wedge** (observed 2026-11-17 21:59–22:18): the 47984
+listener stays bound but stops accepting, so TLS handshakes get no
+reply while 47989 (HTTP) and 47990 (web UI) keep working. Clients report
+the pairing port as blocked; the host is unreachable until the service
+is restarted. `ss -ltn` shows the 47984 listen socket's Recv-Q growing
+(279 pending connections at diagnosis, many in `CLOSE-WAIT`). A TCP
+connect still succeeds in this state — the kernel completes the
+handshake into the listen backlog — so the original `/dev/tcp` probe
+passed on every watchdog run during the outage (21:59–22:17). The
+watchdog now performs the TLS handshake itself. If the wedge recurs,
+check upstream Hermes releases and the tail of `~/.config/hermes/hermes.log`
+for the teardown path that preceded it (the instance above followed a
+client `client_quit` at 21:59).
 
 At the greeter, inspect the system service; inside the desktop, inspect
 the user service:
