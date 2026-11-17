@@ -1,4 +1,4 @@
-{ pkgs, ... }:
+{ config, lib, pkgs, ... }:
 
 # GPU profile: AMD Polaris 10 (Radeon Pro WX 5100, PCI ID 0x67c7).
 #
@@ -26,8 +26,14 @@
   environment.sessionVariables.LIBVA_DRIVER_NAME = "radeonsi";
 
   # Explicit service environments cover the root greeter, which does not
-  # inherit the graphical user's session variables.
-  systemd.services.hermes-greeter.environment.LIBVA_DRIVER_NAME = "radeonsi";
+  # inherit the graphical user's session variables. The greeter service only
+  # exists while auto-login is off (see capabilities/hermes.nix), so the
+  # environment must be defined conditionally — an unconditional
+  # `systemd.services.hermes-greeter.…` path would recreate an ExecStart-less
+  # unit stub under auto-login.
+  systemd.services = lib.mkIf (!config.services.displayManager.autoLogin.enable) {
+    hermes-greeter.environment.LIBVA_DRIVER_NAME = "radeonsi";
+  };
   systemd.user.services.hermes.environment.LIBVA_DRIVER_NAME = "radeonsi";
 
   environment.systemPackages = with pkgs; [

@@ -48,13 +48,38 @@
   # wrong desktop entry. No screen reader is used here; drop the package.
   services.orca.enable = false;
 
-  # No auto-login. Hermes runs as a root system service (hermes-greeter)
-  # that captures the greeter before anyone logs in — Artemis/Moonlight
-  # connects, sees the DMS greeter, you type the password, and the session
-  # hands off to the user-level hermes service. This avoids the
-  # auto-login + keyring problem (KWallet / gnome-keyring never unlock
-  # without a PAM password, which breaks WiFi auto-connect and Vivaldi's
-  # cookie store). See docs/remote-desktop.md.
+  # Auto-login (2026-11-17). The silent hard freezes
+  # (docs/hard-hang-cstate.md) end either in an iTCO watchdog reset or in a
+  # machine waiting at the greeter after a manual power cycle. In both cases
+  # nothing the machine is actually used for — niri, the user-level hermes
+  # stream host, the agent stack — comes back until somebody types a
+  # password. Auto-login makes a reboot end in a usable session unatteded.
+  #
+  # nixpkgs' dux-greeter module turns this into greetd's `initial_session`,
+  # resolving the `Exec=` of the default session (niri.desktop) directly;
+  # the greeter is skipped, so capabilities/hermes.nix omits
+  # `hermes-greeter` while this is on.
+  #
+  # Cost: greetd's PAM stack no longer receives a password, so the login
+  # keyring stays locked and the first libsecret consumer (Vivaldi, VS Code,
+  # git credential helper) triggers the gcr-prompter dialog once per
+  # session. WiFi is unaffected — its PSK is materialised from the secrets
+  # file into system NetworkManager profiles, not the keyring. The keyring
+  # password is deliberately left untouched so disabling auto-login
+  # restores today's PAM-unlock behaviour exactly.
+  services.displayManager.autoLogin = {
+    enable = true;
+    user = vars.username;
+  };
+
+  # nixpkgs defaults `greetd.restart` to false once an initial_session is
+  # configured, so a session that exits (crash, or an accidental logout)
+  # leaves the machine with no greeter and no session until someone logs in
+  # physically. This host is used remotely and has to survive a reboot
+  # unattended, so keep greetd restarting: `Restart=on-success` re-runs
+  # `niri-session` and a crash loop is still bounded by systemd's start
+  # limit. To stay logged out deliberately, `systemctl stop greetd`.
+  services.greetd.restart = true;
 
   # Enable niri - scrollable-tiling Wayland compositor.
   # Use niri-unstable from the niri-flake overlay to get newer actions like

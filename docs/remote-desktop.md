@@ -68,6 +68,22 @@ pairing identity and web-UI credentials. Expect a short disconnect during
 handoff; reconnect behavior depends on the client. A polkit rule allows
 members of `users` to manage the specific system service.
 
+### With auto-login (briefcase, since 2026-11-17)
+
+`services.displayManager.autoLogin` is enabled, so greetd writes the
+`niri.desktop` `Exec=` into `settings.initial_session` and never starts the
+greeter. Steps 1, 3 and 4 above do not apply: there is no greeter session,
+`hermes-greeter` is not defined (`lib.mkIf` on the same option), and the
+user-level `hermes` service is the only stream host. Clients connect
+straight to the logged-in desktop.
+
+The trade-off is the login keyring: greetd's PAM stack runs without an
+authtok, so gnome-keyring starts locked and the first libsecret consumer
+raises the GCR prompt (`org.gnome.keyring.SystemPrompter` →
+`gcr-prompter`, D-Bus activated from the gcr closure). The keyring password
+is deliberately unchanged, so removing the auto-login block restores
+PAM-based unlocking without any migration.
+
 The greeter wrapper probes the first connected DRM connector (mirroring
 niri's alphabetically-first placement of the greeter UI) and passes it as
 `output_name`; an unmatched probe degrades to Hermes' first-monitor

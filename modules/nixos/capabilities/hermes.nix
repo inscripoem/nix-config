@@ -44,9 +44,12 @@
 #     2. hermes (user) — starts with graphical-session.target on login.
 #        ExecStartPre stops hermes-greeter; ExecStopPost restarts it on
 #        logout so the greeter is streamable for the next remote login.
-#   This avoids auto-login (which breaks KWallet/gnome-keyring because
-#   PAM never sees a password). Both services point HOME at the user's
-#   home so the pairing certificate and web-UI credentials are shared:
+#   Auto-login is enabled on this host (2026-11-17): greetd runs the user
+#   session directly, `hermes-greeter` is not defined, and the login
+#   keyring stays locked until a libsecret client triggers the
+#   gcr-prompter dialog (see modules/nixos/desktop/display-managers.nix).
+#   Both services point HOME at the user's home so the pairing
+#   certificate and web-UI credentials are shared:
 #   same UUID + certificate means clients see a single host regardless of
 #   which service is currently streaming.
 #
@@ -367,26 +370,33 @@ in
     # Root system service: streams the greeter before any user logs in.
     # greetd registers the display-manager.service alias (see the NixOS
     # greetd module), so the requires/after dependency holds unchanged.
-    systemd.services.hermes-greeter = {
-      description = "Hermes — pre-login greeter stream";
-      requires = [ "display-manager.service" ];
-      after = [ "display-manager.service" ];
-      wantedBy = [ "multi-user.target" ];
-      serviceConfig = {
-        User = "root";
-        Group = "root";
-        ExecStartPre = "${pkgs.coreutils}/bin/sleep 2";
-        ExecStart = hermesGreeterWrapper;
-        Restart = "on-failure";
-        # The wrapper exits 1 when the greeter session has no Wayland
-        # socket (for example during a user-session handoff or logout).
-        # Restarting that state every five seconds creates a DRM/capture
-        # restart storm; leave the unit failed until the handoff
-        # explicitly starts it again.
-        RestartPreventExitStatus = 1;
-        RestartSec = "5s";
+    # Defined only while a greeter session exists. With auto-login, greetd
+    # runs the user session directly, so there is no greeter to capture;
+    # omitting the attribute keeps an ExecStart-less stub out of
+    # systemd.units instead of relying on a false `lib.mkIf` on the value.
+    systemd.services =
+      lib.mkIf (!config.services.displayManager.autoLogin.enable) {
+        hermes-greeter = {
+          description = "Hermes — pre-login greeter stream";
+          requires = [ "display-manager.service" ];
+          after = [ "display-manager.service" ];
+          wantedBy = [ "multi-user.target" ];
+          serviceConfig = {
+            User = "root";
+            Group = "root";
+            ExecStartPre = "${pkgs.coreutils}/bin/sleep 2";
+            ExecStart = hermesGreeterWrapper;
+            Restart = "on-failure";
+            # The wrapper exits 1 when the greeter session has no Wayland
+            # socket (for example during a user-session handoff or logout).
+            # Restarting that state every five seconds creates a DRM/capture
+            # restart storm; leave the unit failed until the handoff
+            # explicitly starts it again.
+            RestartPreventExitStatus = 1;
+            RestartSec = "5s";
+          };
+        };
       };
-    };
 
     # Polkit rule: allow the logged-in user to stop/start hermes-greeter
     # from the user service's ExecStartPre/ExecStopPost without a
@@ -427,11 +437,11 @@ in
 
       serviceConfig = {
         ExecStart = "${hermes}/bin/hermes ${hermesConfigFile}";
-        ExecStartPre = [
+        ExecStartPre = lib.optionals (!config.services.displayManager.autoLogin.enable) [
           "${pkgs.systemd}/bin/systemctl stop hermes-greeter.service"
           "${pkgs.coreutils}/bin/sleep 1"
         ];
-        ExecStopPost = [
+        ExecStopPost = lib.optionals (!config.services.displayManager.autoLogin.enable) [
           "${pkgs.systemd}/bin/systemctl start hermes-greeter.service"
         ];
         Restart = "on-failure";
