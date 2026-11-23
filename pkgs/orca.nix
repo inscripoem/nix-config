@@ -3,6 +3,12 @@
 # for XDG autostart, the matching autostart desktop template, and a
 # Wayland IME flag wrapper of bin/orca-ide (fcitx5-vinput#464).
 #
+# The bin/orca-ide wrapper also prefixes glib and libsecret onto PATH:
+# Orca's main process shells out to gdbus for the Linux Secret Service
+# (Antigravity account switching) and to secret-tool for Cursor logins.
+# Both are looked up on PATH, not linked, so a missing binary surfaces as
+# "keyring unavailable" instead of a load error.
+#
 # The asar edits live in ./orca-patch.py: five regex patches whose anchors
 # wildcard the minified identifiers, so routine per-release identifier
 # reshuffles don't break the build; a genuine upstream refactor of one of
@@ -18,6 +24,9 @@
   orca,
   python3,
   stdenv,
+  lib,
+  glib,
+  libsecret,
 }:
 if !stdenv.hostPlatform.isLinux then
   orca
@@ -51,11 +60,12 @@ else
       # already a native Wayland client) but is kept for fidelity with the
       # tested configuration. Wrapper interception, not a desktop-file edit,
       # so every caller — launcher entry, the orca-autostart twin, tray
-      # relaunch — inherits the flags; a missing upstream bin/orca-ide
-      # fails the build loudly.
+      # relaunch — inherits the PATH prefix and the flags; a missing
+      # upstream bin/orca-ide fails the build loudly.
       mv $out/bin/orca-ide $out/bin/.orca-ide-real
       {
         echo '#!/bin/sh'
+        echo 'export PATH=${lib.makeBinPath [ glib libsecret ]}:$PATH'
         echo 'export ORCA_IDE_OZONE_PLATFORM=wayland'
         echo "exec $out/bin/.orca-ide-real --enable-features=UseOzonePlatform --ozone-platform=wayland --enable-wayland-ime --wayland-text-input-version=3 \"\$@\""
       } > $out/bin/orca-ide
