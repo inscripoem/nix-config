@@ -27,14 +27,22 @@ boot path. This script makes five edits to app.asar:
      tooltip text is "Orca"; note Electron's appindicator backend does
      not surface it as the SNI Title property, so hosts keep showing
      the cosmetic Id "Orca_status_icon_1".
-  5. Boot-time show funnel (the ready-to-show handler
-     `...!X.Y()&&(a&&w.maximize(),X.Z(w))`): inserts
-     `process.env.ORCA_SILENT_START||` in front of it, so an autostart
-     launch with ORCA_SILENT_START=1 boots to tray only (tray creation
-     hooks the same ready-to-show event and is independent of window
-     visibility; close-to-tray above keeps it resident). Every other
-     entry point — manual launch (gate unset), tray Open Orca/click,
-     second-instance restore — keeps its own show path untouched.
+  5. Boot-time show funnel: inserts `process.env.ORCA_SILENT_START||`
+     in front of the show expression inside the main window's
+     ready-to-show handler, so an autostart launch with
+     ORCA_SILENT_START=1 boots to tray only (tray creation hooks the
+     same ready-to-show event and is independent of window visibility;
+     close-to-tray above keeps it resident). Every other entry point —
+     manual launch (gate unset), tray Open Orca/click, second-instance
+     restore — keeps its own show path untouched. The expression was
+     `!X.Y()&&(a&&w.maximize(),X.Z(w))` through 1.4.246; 1.4.271
+     refactored it into a De Morgan form with a revealInBackground
+     branch (showInactive) and a fullscreen-restore tail, wrapped in a
+     one-shot latch, plus a win32/linux 10s fallback timer so the show
+     also fires without ready-to-show. The gate short-circuits the
+     whole group — fullscreen restore included — and the latch is set
+     before the gate, so the did-finish-load retrigger (and the 10s
+     fallback) stay no-ops under silent start too.
 
 Quit still works: the tray menu's Quit sets isQuitting first, and the
 close handler short-circuits on getIsQuitting() before the hide branch.
@@ -95,10 +103,20 @@ PATCHES = [
         rb"process\.platform===`win32`\?\(" + ID + rb"\.setToolTip\(" + ID + rb"\(\)\)",
         lambda m: m.group(0).replace(b"win32", b"linux"),
     ),
+    # 1.4.271 reshaped the old `!X.Y()&&(a&&w.maximize(),X.Z(w))` into
+    # `X.Y()||(i?(w.showInactive(),a&&process.platform!==`win32`&&
+    # w.maximize()):(a&&w.maximize(),X.Z(w)),o&&!X.W()&&!i&&
+    # w.setFullScreen(!0))` — De Morgan form, revealInBackground branch,
+    # fullscreen-restore tail. Stable scaffolding: the maximize/
+    # showInactive/setFullScreen call shapes and the win32 comparison.
     (
         "boot-show-silent-gate",
-        rb"!" + ID + rb"\." + ID + rb"\(\)&&\(" + ID + rb"&&" + ID
-        + rb"\.maximize\(\)," + ID + rb"\." + ID + rb"\(" + ID + rb"\)\)",
+        rb"" + ID + rb"\." + ID + rb"\(\)\|\|\("
+        + ID + rb"\?\(" + ID + rb"\.showInactive\(\)," + ID
+        + rb"&&process\.platform!==`win32`&&" + ID + rb"\.maximize\(\)\):\("
+        + ID + rb"&&" + ID + rb"\.maximize\(\)," + ID + rb"\." + ID
+        + rb"\(" + ID + rb"\)\)," + ID + rb"&&!" + ID + rb"\." + ID
+        + rb"\(\)&&!" + ID + rb"&&" + ID + rb"\.setFullScreen\(!0\)\)",
         lambda m: GATE + m.group(0),
     ),
 ]
