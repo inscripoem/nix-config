@@ -1,25 +1,25 @@
 { pkgs }:
 
 let
-  version = "3.8.9";
+  version = "3.8.11";
 
   srcTag = pkgs.fetchFromGitHub {
     owner = "siyuan-note";
     repo = "siyuan";
     rev = "v${version}";
-    hash = "sha256-uPkFreNcM7YMcgo4naLl/6dxayNeaYUi/HTexHLT+YI=";
+    hash = "sha256-8LN5K/QO7ys4nN0RdVPM4Pet19IYWY0U94x3Z/CJK7M=";
   };
 
   srcDeb =
     if pkgs.stdenv.hostPlatform.system == "x86_64-linux" then
       pkgs.fetchurl {
         url = "https://github.com/siyuan-note/siyuan/releases/download/v${version}/siyuan-${version}-linux.deb";
-        hash = "sha256-4twLuL9KsYd7Yd+NQ+1PaH0BL2MCLRYwbc1DM6wp1SQ=";
+        hash = "sha256-dSHb6s8VgDRHHNPg6qszMUfTj6YCV74uxvtjSZO2BPU=";
       }
     else if pkgs.stdenv.hostPlatform.system == "aarch64-linux" then
       pkgs.fetchurl {
         url = "https://github.com/siyuan-note/siyuan/releases/download/v${version}/siyuan-${version}-linux-arm64.deb";
-        hash = "sha256-06Lbj6D7bFk6f7a8bQO+stJ8bjrqyZj6Zxl8UNi6SDI=";
+        hash = "sha256-ZejwWo6Hik9nm/jpKGoBGc1KOcg68tFfLwzqhacbxl0=";
       }
     else
       throw "siyuan: unsupported system ${pkgs.stdenv.hostPlatform.system}";
@@ -29,7 +29,7 @@ let
     inherit version;
     src = srcTag;
     sourceRoot = "${srcTag.name}/kernel";
-    vendorHash = "sha256-eXdgEFtnTk05Uun43cVBp7IFfP1XRDKP5ELVvvFkE5g=";
+    vendorHash = "sha256-b4g943tdA/3XWQBvnMOvxPjLjNA3MxW0XYo2WhCTvwA=";
 
     ldflags = [
       "-s"

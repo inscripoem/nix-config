@@ -2,11 +2,11 @@
 
 python3Packages.buildPythonPackage (finalAttrs: {
   pname = "ww-manager";
-  version = "2.3.2";
+  version = "2.4.2";
 
   src = fetchurl {
     url = "https://pypi.io/packages/source/w/ww-manager/ww_manager-${finalAttrs.version}.tar.gz";
-    hash = "sha256-o3YWaf3gZZaEAgZT+dMevXTZfAwGXXk9TutdbWUguRs=";
+    hash = "sha256-Bfo/gCMp2tiZWWJetQ1BARLQY/yJS1vFKZBKH/2YVLE=";
   };
 
   pyproject = true;
