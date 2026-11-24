@@ -94,6 +94,12 @@ let
         };
         # NCT6798 fan duty + ENE 6K7750 ARGB (Maxsun B760M D4 hardware).
         modules.capabilities.fan-argb.enable = true;
+        # T3 Code's `t3 service install` writes a systemd *user* unit
+        # (t3code.service); linger starts the user manager at boot and keeps
+        # it past logout, so the server answers phone/Tailscale clients
+        # without a desktop login. Declarative equivalent of
+        # `loginctl enable-linger` (see home/packs/ai/t3code.nix).
+        users.users.${vars.username}.linger = true;
       };
     };
 
