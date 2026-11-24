@@ -48,37 +48,34 @@
   # wrong desktop entry. No screen reader is used here; drop the package.
   services.orca.enable = false;
 
-  # Auto-login (2026-11-17). The silent hard freezes
-  # (docs/hard-hang-cstate.md) end either in an iTCO watchdog reset or in a
-  # machine waiting at the greeter after a manual power cycle. In both cases
-  # nothing the machine is actually used for — niri, the user-level hermes
-  # stream host, the agent stack — comes back until somebody types a
-  # password. Auto-login makes a reboot end in a usable session unatteded.
+  # Auto-login was enabled on 2026-11-17 for unattended reboots: the silent
+  # hard freezes (docs/hard-hang-cstate.md) ended either in an iTCO watchdog
+  # reset or in a machine waiting at the greeter, and nothing the machine is
+  # used for — niri, the user-level hermes stream host, the agent stack —
+  # came back without a password. It is disabled again on 2026-11-25:
+  # greetd's `initial_session` skips PAM auth, so the login keyring stayed
+  # locked and Electron safeStorage fell back to basic_text (Orca's GLM
+  # credential and agy's keyring fallback marker). With auto-login off,
+  # greetd's PAM stack receives the login password and pam_gnome_keyring
+  # unlocks the keyring; Orca then uses the shared passwordStore backend
+  # (pkgs/orca.nix).
   #
-  # nixpkgs' dux-greeter module turns this into greetd's `initial_session`,
-  # resolving the `Exec=` of the default session (niri.desktop) directly;
-  # the greeter is skipped, so capabilities/hermes.nix omits
-  # `hermes-greeter` while this is on.
-  #
-  # Cost: greetd's PAM stack no longer receives a password, so the login
-  # keyring stays locked and the first libsecret consumer (Vivaldi, VS Code,
-  # git credential helper) triggers the gcr-prompter dialog once per
-  # session. WiFi is unaffected — its PSK is materialised from the secrets
-  # file into system NetworkManager profiles, not the keyring. The keyring
-  # password is deliberately left untouched so disabling auto-login
-  # restores today's PAM-unlock behaviour exactly.
+  # Cost: an unattended reboot now stops at the greeter. The Hermes greeter
+  # stream is enabled by the `!autoLogin.enable` conditions in
+  # capabilities/hermes.nix, so the greeter can still be reached remotely;
+  # someone has to log in, but that login is what unlocks the keyring. Flip
+  # `enable` back to restore the old behaviour, accepting a locked keyring
+  # and the basic_text fallback.
   services.displayManager.autoLogin = {
-    enable = true;
+    enable = false;
     user = vars.username;
   };
 
-  # nixpkgs defaults `greetd.restart` to false once an initial_session is
-  # configured, so a session that exits (crash, or an accidental logout)
-  # leaves the machine with no greeter and no session until someone logs in
-  # physically. This host is used remotely and has to survive a reboot
-  # unattended, so keep greetd restarting: `Restart=on-success` re-runs
-  # `niri-session` and a crash loop is still bounded by systemd's start
-  # limit. To stay logged out deliberately, `systemctl stop greetd`.
+  # Keep greetd restarting after the user session exits: with auto-login
+  # off this returns to the greeter (and the Hermes greeter stream); with
+  # auto-login on it re-runs the initial session. Either way a crash or an
+  # accidental logout should not leave the machine without a display
+  # manager. To stay logged out deliberately, `systemctl stop greetd`.
   services.greetd.restart = true;
 
   # Enable niri - scrollable-tiling Wayland compositor.

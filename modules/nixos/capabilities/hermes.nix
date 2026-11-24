@@ -390,6 +390,8 @@ in
     # runs the user session directly, so there is no greeter to capture;
     # omitting the attribute keeps an ExecStart-less stub out of
     # systemd.units instead of relying on a false `lib.mkIf` on the value.
+    # Both directions are driven by autoLogin.enable alone; toggling that
+    # option needs no edits here or in hosts/briefcase/gpu/amd-polaris.nix.
     systemd.services =
       lib.mkIf (!config.services.displayManager.autoLogin.enable) {
         hermes-greeter = {
