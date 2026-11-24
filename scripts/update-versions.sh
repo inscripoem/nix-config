@@ -23,7 +23,7 @@
 #   followed by a one-line tally. Colors and the transient in-place
 #   "checking" label are TTY-only; piped output is plain lines.
 # Requirements: curl, jq, git, nix (flakes), nix-prefetch-url, npm, sed,
-# python3. The hermes section additionally shells out to nixpkgs on demand
+# tar, python3. The hermes section additionally shells out to nixpkgs on demand
 # (nixpkgs#nodejs for the lockfile regen, nixpkgs#nix-prefetch-git for the
 # submodule-tree hashes) instead of relying on host tools.
 
@@ -672,7 +672,21 @@ if should_update "zcode-cli"; then
     fi
     sed -i "/fetcherVersion = 4;/{n;s|hash = lib.fakeHash|hash = \"${zc_deps_hash}\"|;}" "$zc_nix"
 
-    vnote "src ${zc_hash:0:14}... deps ${zc_deps_hash:0:14}..."
+    note "resolving @napi-rs/keyring native package ..."
+    zc_keyring_version=$(
+      curl -sfL --max-time 90 "$zc_url" |
+        tar -xzO --wildcards '*/pnpm-lock.yaml' 2>/dev/null |
+        grep -oP '@napi-rs/keyring@\K[0-9]+\.[0-9]+\.[0-9]+' |
+        head -1) || true
+    if [[ -z "$zc_keyring_version" ]]; then
+      die "could not resolve @napi-rs/keyring version; pkgs/zcode-cli.nix may be partially updated."
+    fi
+    zc_keyring_url="https://registry.npmjs.org/@napi-rs/keyring-linux-x64-gnu/-/keyring-linux-x64-gnu-${zc_keyring_version}.tgz"
+    zc_keyring_hash=$(prefetch_hash "$zc_keyring_url")
+    update_nix_field "$zc_nix" "keyringVersion" "$zc_keyring_version"
+    sed -i "/keyring-linux-x64-gnu/{n;s|hash = \".*\"|hash = \"${zc_keyring_hash}\"|;}" "$zc_nix"
+
+    vnote "src ${zc_hash:0:14}... deps ${zc_deps_hash:0:14}... keyring ${zc_keyring_version} ${zc_keyring_hash:0:14}..."
     note "run nix build on the package once to verify the full build."
   fi
 fi
