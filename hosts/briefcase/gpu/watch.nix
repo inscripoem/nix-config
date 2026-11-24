@@ -15,6 +15,7 @@ let
     LOG = "${logDir}/last.log"
     INTERVAL = 2
     MAX_BYTES = 2 * 1024 * 1024
+    ARCHIVE_KEEP = 5
 
     HEADER = (
         "ts\tuptime_s\tload1\tc1_us\tc2_us\tc3_us\tcpu_temp_mc\t"
@@ -111,8 +112,32 @@ let
             pass
 
 
+    def archive_previous_boot():
+        # Rename the finished boot's log to a stamped archive instead of
+        # letting the next rotation overwrite it. The live LOG always holds
+        # the last rows of a boot (the freeze moment), .1 holds that same
+        # boot's older mid-boot rotation, and the last ARCHIVE_KEEP archives
+        # survive for forensics.
+        try:
+            if os.path.exists(LOG) and os.path.getsize(LOG) > len(HEADER):
+                stamp = time.strftime("%Y%m%d-%H%M%S")
+                os.replace(LOG, os.path.join(logDir, "boot-%s.log" % stamp))
+            archives = sorted(glob.glob(os.path.join(logDir, "boot-*.log")))
+            for path in archives[:-ARCHIVE_KEEP]:
+                os.unlink(path)
+            try:
+                os.unlink(LOG + ".1")
+            except OSError:
+                pass
+            with open(LOG, "w") as handle:
+                handle.write(HEADER)
+        except OSError:
+            pass
+
+
     def main():
         os.makedirs(os.path.dirname(LOG), exist_ok=True)
+        archive_previous_boot()
         if not os.path.exists(LOG):
             with open(LOG, "w") as handle:
                 handle.write(HEADER)
