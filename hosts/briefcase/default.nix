@@ -47,7 +47,22 @@
     # for it in /proc/kallsyms (pcie_port_pm_setup), not /sys/module.
     # See docs/hard-hang-cstate.md.
     "pcie_port_pm=off"
+    # Freeze forensics (2026-11-24): pstore in RAM. reserve_mem carves a
+    # named 12 MiB region; the ramoops module (boot.kernelModules below)
+    # claims it by name at load. console=1 makes every printk land in the
+    # region as it arrives — the closest thing to netconsole that needs no
+    # second machine — and record_size is pinned so panic/oops dumps work
+    # regardless of kernel defaults. No freeze so far has produced a panic
+    # signature, so an empty pstore after a freeze is itself evidence.
+    # Records do not survive a cold power-off; best-effort by design.
+    # See docs/hard-hang-cstate.md.
+    "reserve_mem=12M:4096:ramoops_mem"
+    "ramoops.mem_name=ramoops_mem"
+    "ramoops.console=1"
+    "ramoops.console_size=256K"
+    "ramoops.record_size=256K"
   ];
+  boot.kernelModules = [ "ramoops" ];
 
   networking.hostName = "briefcase";
 
