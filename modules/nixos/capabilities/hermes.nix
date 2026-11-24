@@ -64,9 +64,12 @@
 #   stopped — the running process rewrites that file on exit.
 #
 # Clipboard: text only, 64 KiB cap, via wl-copy / wl-paste on Wayland
-# (xclip on X11). wl-clipboard ships system-wide below so the user
-# service finds it on the default PATH; niri provides the wlr
-# data-control protocol the helpers talk to.
+# (xclip on X11). The helpers are looked up on PATH, and NixOS gives every
+# unit a fixed default PATH (coreutils, findutils, gnugrep, gnused,
+# systemd) that excludes the system profile, so both units below append
+# wl-clipboard to their PATH explicitly. Without that,
+# clipboard_available() is false and get/set fail silently. niri provides
+# the wlr data-control protocol the helpers talk to.
 
 {
   config,
@@ -321,8 +324,9 @@ in
     environment.systemPackages = [
       hermes
       # Text clipboard sync — hermes shells out to wl-copy / wl-paste and
-      # looks them up on PATH; system-wide install keeps the systemd user
-      # manager's default PATH authoritative (see the header).
+      # looks them up on PATH. The system-wide install serves interactive
+      # use; the service units cannot see it, so both unit paths append
+      # the package explicitly (see the header).
       pkgs.wl-clipboard
     ];
 
@@ -399,6 +403,11 @@ in
           requires = [ "display-manager.service" ];
           after = [ "display-manager.service" ];
           wantedBy = [ "multi-user.target" ];
+
+          # Clipboard helpers are PATH lookups; the system unit's generated
+          # PATH is NixOS' restricted default, so append wl-clipboard here
+          # as well (see the header).
+          path = lib.mkAfter [ pkgs.wl-clipboard ];
           serviceConfig = {
             User = "root";
             Group = "root";
@@ -445,6 +454,11 @@ in
 
       startLimitIntervalSec = 500;
       startLimitBurst = 5;
+
+      # Clipboard helpers are PATH lookups; the unit's generated PATH is
+      # NixOS' restricted default, so append wl-clipboard here (see the
+      # header).
+      path = lib.mkAfter [ pkgs.wl-clipboard ];
 
       # Both hermes-kms capture paths currently die on the re-exported
       # linear scanout buffer under niri (zero-copy: radeonsi EGL import
