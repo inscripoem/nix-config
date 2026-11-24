@@ -1,4 +1,4 @@
-{ config, lib, pkgs, llm-agents, ... }:
+{ config, lib, pkgs, llm-agents, passwordStore, ... }:
 
 let
   cfg = config.packs.ai;
@@ -9,7 +9,10 @@ let
   # logic — the asar patches, the autostart wrapper and its desktop
   # template — lives in pkgs/orca.nix; version bumps ride
   # llm-agents flake updates, no update-versions.sh section needed.
-  orcaPkg = pkgs.callPackage ../../../pkgs/orca.nix { orca = agentPkgs.orca; };
+  orcaPkg = pkgs.callPackage ../../../pkgs/orca.nix {
+    orca = agentPkgs.orca;
+    inherit passwordStore;
+  };
 in
 {
   options.packs.ai.orca = {

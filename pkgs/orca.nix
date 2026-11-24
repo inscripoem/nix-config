@@ -9,6 +9,11 @@
 # Both are looked up on PATH, not linked, so a missing binary surfaces as
 # "keyring unavailable" instead of a load error.
 #
+# It also passes --password-store from the shared passwordStore module arg
+# (home/packs/default.nix). Chromium only auto-selects gnome-libsecret on
+# GNOME/KDE-like desktops, so on niri it would otherwise fall back to
+# basic_text even with an unlocked keyring.
+#
 # The asar edits live in ./orca-patch.py: five regex patches whose anchors
 # wildcard the minified identifiers, so routine per-release identifier
 # reshuffles don't break the build; a genuine upstream refactor of one of
@@ -27,6 +32,7 @@
   lib,
   glib,
   libsecret,
+  passwordStore,
 }:
 if !stdenv.hostPlatform.isLinux then
   orca
@@ -67,7 +73,7 @@ else
         echo '#!/bin/sh'
         echo 'export PATH=${lib.makeBinPath [ glib libsecret ]}:$PATH'
         echo 'export ORCA_IDE_OZONE_PLATFORM=wayland'
-        echo "exec $out/bin/.orca-ide-real --enable-features=UseOzonePlatform --ozone-platform=wayland --enable-wayland-ime --wayland-text-input-version=3 \"\$@\""
+        echo "exec $out/bin/.orca-ide-real --password-store=${passwordStore} --enable-features=UseOzonePlatform --ozone-platform=wayland --enable-wayland-ime --wayland-text-input-version=3 \"\$@\""
       } > $out/bin/orca-ide
       chmod +x $out/bin/orca-ide
     '';

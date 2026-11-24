@@ -5,7 +5,8 @@
   # entirely, regardless of whether org.freedesktop.secrets is available on
   # DBus. Passing --password-store=<backend> bypasses that detection and
   # calls libsecret directly. Consumed by desktop/browsers.nix,
-  # desktop/editors-gui.nix, and packs/ai/workbuddy.nix.
+  # desktop/editors-gui.nix, packs/ai/workbuddy.nix, packs/ai/orca.nix,
+  # and packs/remote.nix.
   # System-level keyring infrastructure: modules/nixos/desktop/keyring.nix.
   # Defined here rather than in the desktop group: packs are imported
   # centrally into every NixOS host's HM via sharedModules in
