@@ -67,7 +67,7 @@
 # (xclip on X11). The helpers are looked up on PATH, and NixOS gives every
 # unit a fixed default PATH (coreutils, findutils, gnugrep, gnused,
 # systemd) that excludes the system profile, so both units below append
-# wl-clipboard to their PATH explicitly. Without that,
+# wl-clipboard and xclip to their PATH explicitly. Without that,
 # clipboard_available() is false and get/set fail silently. niri provides
 # the wlr data-control protocol the helpers talk to.
 
@@ -326,7 +326,7 @@ in
       # Text clipboard sync — hermes shells out to wl-copy / wl-paste and
       # looks them up on PATH. The system-wide install serves interactive
       # use; the service units cannot see it, so both unit paths append
-      # the package explicitly (see the header).
+      # the helper packages explicitly (see the header).
       pkgs.wl-clipboard
     ];
 
@@ -405,9 +405,12 @@ in
           wantedBy = [ "multi-user.target" ];
 
           # Clipboard helpers are PATH lookups; the system unit's generated
-          # PATH is NixOS' restricted default, so append wl-clipboard here
-          # as well (see the header).
-          path = lib.mkAfter [ pkgs.wl-clipboard ];
+          # PATH is NixOS' restricted default, so append them here as well
+          # (see the header).
+          path = lib.mkAfter [
+            pkgs.wl-clipboard
+            pkgs.xclip
+          ];
           serviceConfig = {
             User = "root";
             Group = "root";
@@ -456,9 +459,12 @@ in
       startLimitBurst = 5;
 
       # Clipboard helpers are PATH lookups; the unit's generated PATH is
-      # NixOS' restricted default, so append wl-clipboard here (see the
+      # NixOS' restricted default, so append the helpers here (see the
       # header).
-      path = lib.mkAfter [ pkgs.wl-clipboard ];
+      path = lib.mkAfter [
+        pkgs.wl-clipboard
+        pkgs.xclip
+      ];
 
       # Both hermes-kms capture paths currently die on the re-exported
       # linear scanout buffer under niri (zero-copy: radeonsi EGL import

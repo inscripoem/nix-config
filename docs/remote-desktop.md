@@ -140,9 +140,12 @@ not sync — copy text, or use a real file-transfer channel.
 
 The helpers are runtime PATH lookups, and NixOS gives every systemd unit a
 fixed default PATH that excludes the system profile. The capability module
-therefore appends `wl-clipboard` to both Hermes unit paths. Without that,
-`clipboard_available()` is false and both directions fail silently;
-`/api/hestia/v1/capabilities` reports `"clipboard_sync": false`.
+therefore appends `wl-clipboard` and `xclip` to both Hermes unit paths.
+Hermes prefers `wl-copy` / `wl-paste` whenever `WAYLAND_DISPLAY` is set
+(XWayland included) and falls back to `xclip` only in a real X11 session.
+Without the helpers on the unit PATH, `clipboard_available()` is false and
+both directions fail silently; `/api/hestia/v1/capabilities` reports
+`"clipboard_sync": false`.
 
 On the client side, clipboard sync requires an Artemis-family client:
 Artemis (Android), Artemis Desktop (Windows/macOS/Linux, wjbeckett's
