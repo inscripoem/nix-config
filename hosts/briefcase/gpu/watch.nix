@@ -119,10 +119,11 @@ let
         # boot's older mid-boot rotation, and the last ARCHIVE_KEEP archives
         # survive for forensics.
         try:
+            log_dir = os.path.dirname(LOG)
             if os.path.exists(LOG) and os.path.getsize(LOG) > len(HEADER):
                 stamp = time.strftime("%Y%m%d-%H%M%S")
-                os.replace(LOG, os.path.join(logDir, "boot-%s.log" % stamp))
-            archives = sorted(glob.glob(os.path.join(logDir, "boot-*.log")))
+                os.replace(LOG, os.path.join(log_dir, "boot-%s.log" % stamp))
+            archives = sorted(glob.glob(os.path.join(log_dir, "boot-*.log")))
             for path in archives[:-ARCHIVE_KEEP]:
                 os.unlink(path)
             try:
