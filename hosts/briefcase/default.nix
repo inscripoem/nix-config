@@ -65,6 +65,12 @@
     "ramoops.mem_name=ramoops_mem"
     "ramoops.console_size=262144"
     "ramoops.record_size=262144"
+    # The pstore core allows a single registered backend, and the built-in
+    # efi_pstore claims it before the ramoops module ever loads ("backend
+    # 'efi_pstore' already in use: ignoring 'ramoops'"). This tells the
+    # core to accept only ramoops and let the EFI one pass. See
+    # docs/hard-hang-cstate.md.
+    "pstore.backend=ramoops"
   ];
   boot.kernelModules = [ "ramoops" ];
 
