@@ -217,6 +217,22 @@ greeter wrapper exits 1 (no Wayland socket), `hermes-greeter` stays
 *failed* by design (`RestartPreventExitStatus = 1`) until the handoff
 starts it.
 
+**Port conflict at the greeter handoff** (observed 2026-11-26 19:19): the
+user service can start while 47984/47989 are still held. Hermes treats the
+bind failure as fatal — `Couldn't start http server on ports [47989,
+47984]: bind: Address already in use` — raises its shutdown event, and
+then stays alive with only 47990 serving. `systemctl --user is-active`
+still says `running`, while Artemis and Moonlight see the host as
+unreachable; the fatal line is in `~/.config/hermes/hermes.log`, and
+`ss -ltnp` shows which ports are missing. A fixed pause after stopping
+the greeter is not enough (the failure above happened 6 s after the
+greeter had been deactivated). The user unit's `ExecStartPre` therefore
+waits up to 30 s for 47984/47989/47990/48010 to stop listening, then
+starts Hermes; if a holder remains, it prints the listener list and fails
+the unit instead of leaving a half-dead process. Manual recovery is
+`systemctl --user restart hermes`; the watchdog also recovers this shape
+once the process is torn down.
+
 **HTTPS accept-loop wedge** (observed 2026-11-17 21:59–22:18): the 47984
 listener stays bound but stops accepting, so TLS handshakes get no
 reply while 47989 (HTTP) and 47990 (web UI) keep working. Clients report

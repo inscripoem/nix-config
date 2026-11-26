@@ -237,7 +237,7 @@ let
       systemctl is-active --quiet "$1" || return 1
       tls_ready && return 1
       local enter now age
-      enter=$(systemctl show "$1" -p ActiveEnterTimestampMonotonicUSec --value)
+      enter=$(systemctl show "$1" -p ActiveEnterTimestampMonotonic --value)
       [ -n "$enter" ] && [ "$enter" -gt 0 ] || return 1
       now=$(awk '{print int($1 * 1000000)}' /proc/uptime)
       age=$((now - enter))
@@ -258,6 +258,34 @@ let
       # Allowed without a password by the polkit rule above.
       systemctl restart hermes-greeter.service
     fi
+  '';
+
+  # The greeter hands the streaming ports over asynchronously, so a fixed
+  # pause is not a guarantee: on 2026-11-26 19:19:47 the user service found
+  # 47984/47989 still bound 6 s after the greeter had been deactivated, and
+  # Hermes treats a bind failure as fatal (it raises the shutdown event and
+  # then sits half-initialized with only 47990 listening). Wait for every
+  # port Hermes binds instead, bounded so a persistent holder fails the unit
+  # visibly rather than producing a half-dead service. SO_REUSEADDR is set
+  # before every bind, so only a live LISTEN socket conflicts — sockets in
+  # TIME_WAIT do not need to be waited out.
+  hermesPortWait = pkgs.writeShellScript "hermes-port-wait" ''
+    set -u
+    held() {
+      ${pkgs.iproute2}/bin/ss -Hltn \
+        | ${pkgs.gawk}/bin/awk '{print $4}' \
+        | ${pkgs.gnugrep}/bin/grep -qE ':(47984|47989|47990|48010)$'
+    }
+    deadline=$((SECONDS + 30))
+    while held; do
+      if (( SECONDS >= deadline )); then
+        echo "hermes-port-wait: streaming ports still held after 30 s:" >&2
+        ${pkgs.iproute2}/bin/ss -ltnp \
+          | ${pkgs.gnugrep}/bin/grep -E ':(47984|47989|47990|48010)' >&2 || true
+        exit 1
+      fi
+      ${pkgs.coreutils}/bin/sleep 1
+    done
   '';
 
 in
@@ -446,8 +474,8 @@ in
     # wlr-screencopy socket (no XDG Portal approval prompt). Handoff with
     # the greeter: on start, stop the greeter so the two never fight over
     # the DRM output; on stop (logout), bring the greeter back for the
-    # next remote login. The one-second pause lets the old process
-    # release the ports before the new one binds.
+    # next remote login. The port wait that follows the stop lets the old
+    # process release the streaming ports before the new one binds.
     systemd.user.services.hermes = {
       description = "Hermes — desktop stream host";
       wantedBy = [ "graphical-session.target" ];
@@ -477,7 +505,7 @@ in
         ExecStart = "${hermes}/bin/hermes ${hermesConfigFile}";
         ExecStartPre = lib.optionals (!config.services.displayManager.autoLogin.enable) [
           "${pkgs.systemd}/bin/systemctl stop hermes-greeter.service"
-          "${pkgs.coreutils}/bin/sleep 1"
+          hermesPortWait
         ];
         ExecStopPost = lib.optionals (!config.services.displayManager.autoLogin.enable) [
           "${pkgs.systemd}/bin/systemctl start hermes-greeter.service"
