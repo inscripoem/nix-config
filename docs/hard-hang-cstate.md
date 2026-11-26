@@ -307,3 +307,114 @@ was removed 2026-08-03 during the freeze investigation and only ~1 W was at
 stake. Caveats: the mitigations reduced but never eliminated the freeze
 rate (two incidents happened with all of them active), and a completed
 memory test was never run on that platform.
+
+## 2026-11 B760M freeze series and the forensic instrumentation (2026-11-12 .. 11-26)
+
+The freeze continued on the B760M after the 2026-10-26 platform swap,
+through three GPU generations (NVIDIA → Arc A380 → WX 5100), two streaming
+stacks (Sunshine → hermes wlr capture), one drive removal, the iommu
+correction, and every software mitigation above. This section supersedes
+the earlier notes for the current platform.
+
+### Ledger — abrupt logless terminations (sampler-pinned to ≤2 s unless noted)
+
+| Death (CST) | Uptime | Last activity before death | Class |
+|---|---|---|---|
+| 11-12 08:15:41 | 21 min | session teardown | other |
+| 11-14 18:18:01 | 2 d 10 h | koishi retry loop (ruled noise) | other |
+| 11-17 20:08:52 | 2 d 5 h | stream client_quit +43 s | teardown? |
+| 11-20 03:32:12 | 2 d 5 h | inside smartd window | smartd? |
+| 11-20 11:58:33 | 1.5 h | AI-agent load | other |
+| 11-20 14:11:36 | 1.2 h | onedrive sync complete | other |
+| 11-21 15:03:16 | 1 d 20 m | onedrive sync complete | other |
+| 11-21 16:57:01 | 14 min | stream teardown +11 min | teardown? |
+| 11-21 19:35:21 | 14 min | gh API timeouts | other |
+| 11-22 16:58:04 | 2 h 10 m | hermes pad-probe flood | teardown? |
+| 11-23 08:00:08 | 4 h 42 m | logrotate +5 s (hourly job — coincidence) | other |
+| 11-24 02:26:58 | 13 h 39 m | smartd short self-test **in progress** | smartd? |
+| 11-24 22:02:02 | 10 h 43 m | GPU active, koishi flood | other |
+| 11-25 00:30:21 | 102 s | greet freeze; stream teardown +46 s | teardown? |
+| 11-25 08:40:50 | 6 h 37 m | idle (load 0.2, GPU 426 MHz) | other |
+| 11-26 10:02:45 | 24 h | unclear — freeze or maintenance cut | — |
+| 11-26 13:43:08 | 1 h 5 m | idle after heavy-load hour (smartd paused) | other |
+
+Every one: journal ends mid-activity with zero kernel-side warnings, no
+panic, no OOM, no MCE/EDAC, no AER, iTCO watchdog (30 s, armed) silent,
+kernel.panic_on_oops / hardlockup_panic / softlockup_panic /
+hung_task_panic (30 s) — armed since the H410 era — never fired. Deaths
+occur cold-idle (load 0.05–0.3, GPU 300 MHz, CPU ~40 °C) and under load
+(up to 18) alike.
+
+### Trigger correlates (neither sufficient)
+
+- **smartd window**: all four overnight deaths landed in the 02:00–03:30
+  window, the last one mid-self-test. Scheduled self-tests were paused
+  2026-11-24 (`modules/nixos/capabilities/smart.nix`, attribute monitoring
+  kept); the first paused nights (11-25, 11-26) both survived the window.
+- **stream teardown**: 4 of 14 deaths within ≤11 min of a hermes
+  `client_quit` vs ~3 % chance for random placement (~10× enrichment).
+  Not sufficient: an 11-16 night saw five teardowns plus a self-test with
+  no death. Kernel-level companion detail: hermes' libvirtualhid virtual
+  pads (playstation/nintendo) fail probe repeatedly (-5/-19/-110).
+- Ruled out as signals by base-rate checks: logrotate (hourly), koishi
+  ECONNREFUSED to 124.221.151.72 (thousands of lines, remote-side),
+  loglevel-filtered kernel quiet.
+
+### Instrumentation built and verified, then removed 2026-11-26 (netconsole replaces it)
+
+**Removed 2026-11-26, ~13:00.** The reset line is unresponsive in the
+frozen state (two observations), so every recovery was necessarily a cold
+power-off, which wipes the RAM region before it is ever read — the console
+camera could not deliver in practice. netconsole (UDP to an ESP32
+receiver) replaces it: the log leaves the machine at printk time and
+survives any recovery method. The built-in efi_pstore resumes as the
+panic-dump fallback automatically (its July, October and November archives
+are still in `/var/lib/systemd/pstore/`). The verification story below is
+kept for the record.
+
+1. **ramoops 12 MiB**, top of `hosts/briefcase/default.nix` kernelParams:
+   `reserve_mem=12M:4096:ramoops_mem`, `ramoops.mem_name=ramoops_mem`,
+   `ramoops.console_size=262144`, `ramoops.record_size=262144`,
+   `pstore.backend=ramoops`, `boot.kernelModules = [ "ramoops" ]`.
+   Three stock-kernel traps hit on the way: no boolean `console` module
+   parameter exists (a positive `console_size` is the switch); module
+   params go through kstrtoul so "256K" suffixes are rejected (plain
+   byte counts only); and `pstore.backend=ramoops` is mandatory because
+   the built-in efi_pstore claims the single pstore backend slot first.
+2. **Kernel override** in `hosts/briefcase/default.nix`:
+   `structuredExtraConfig.PSTORE_CONSOLE = yes` via
+   `linuxPackages_latest.extend`. The stock kernel builds
+   `CONFIG_PSTORE_CONSOLE=n`, so the pstore console — every warn+ printk
+   streamed into the region as it happens — does not exist regardless of
+   parameters. Verified live: `printk: legacy console [ramoops-1] enabled`.
+3. **Recovery protocol**: after a freeze, press the case reset button
+   (wired to JFP1) — a warm reset preserves the RAM region. Never hold
+   power: a cold power-off wipes the region and the evidence. After the
+   reboot systemd-pstore archives the record to
+   `/var/lib/systemd/pstore/console-ramoops-0` (root-readable). Verified
+   2026-11-26 17:47: a KERN_ERR marker injected at uptime 540 s survived
+   the warm reset and landed in the archive (2253 bytes), content
+   confirmed by grep.
+4. **gpu-watch per-boot archives** (`hosts/briefcase/gpu/watch.nix`): the
+   sampler renames each finished boot's log to
+   `/var/log/gpu-watch/boot-YYYYmmdd-HHMMSS.log` (keeps 5) instead of
+   letting the 2 MiB rotation overwrite history; death-moment rows are
+   pinned to ≤2 s.
+
+### Open items
+
+- The reset line has been unresponsive in the frozen state (two
+  observations, possibly display-freeze confusion); next freeze: press
+  reset, wait 90 s, ping 192.168.0.235 from a phone — reachable means the
+  line works in the frozen state. ESP32 firmware therefore plans layered
+  recovery (reset pulse, then relay power-cycle fallback) plus the
+  netconsole UDP receiver, which is unaffected by the frozen state.
+- `loglevel=4` limits the pstore console to ERR+; raising to 7 would also
+  capture WARNING-level breadcrumbs (proposed, not yet applied).
+- Memory pairing done 2026-11-26 (two CMK16GX4M2A2400C14, mixed sticks
+  removed); freeze behaviour on the paired set is being observed.
+- BIOS settings photos still outstanding (effects-side readout done:
+  C-states capped at C1, PL1=220 W/PL2=253 W against a 65 W-class CPU,
+  Above-4G on, Secure Boot off, GPU link Gen3 x16 ASPM disabled). Board:
+  Maxsun MS-Terminator B760M D4, BIOS H7.8G (2025-06-29), CPU string
+  "i5-13400TEF" (OEM-suffix variant).

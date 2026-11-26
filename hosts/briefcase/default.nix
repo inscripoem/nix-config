@@ -47,32 +47,7 @@
     # for it in /proc/kallsyms (pcie_port_pm_setup), not /sys/module.
     # See docs/hard-hang-cstate.md.
     "pcie_port_pm=off"
-    # Freeze forensics (2026-11-24, params corrected 2026-11-25): pstore in
-    # RAM. reserve_mem carves a named 12 MiB region; the ramoops module
-    # (boot.kernelModules below) claims it by name at load. console_size>0
-    # arms the pstore console, which lands every printk in the region as
-    # it arrives — the closest thing to netconsole that needs no second
-    # machine — and record_size keeps panic/oops dumps working. Sizes are
-    # plain bytes: module params go through kstrtoul and reject "256K"
-    # suffixes, and there is no boolean console parameter (the first
-    # attempt failed with "unknown parameter 'console'" + Invalid
-    # argument). No freeze so far has produced a panic signature, so an
-    # empty pstore after a freeze is itself evidence. Records do not
-    # survive a cold power-off — after a freeze, press the case reset
-    # button instead of holding power so the region stays intact. See
-    # docs/hard-hang-cstate.md.
-    "reserve_mem=12M:4096:ramoops_mem"
-    "ramoops.mem_name=ramoops_mem"
-    "ramoops.console_size=262144"
-    "ramoops.record_size=262144"
-    # The pstore core allows a single registered backend, and the built-in
-    # efi_pstore claims it before the ramoops module ever loads ("backend
-    # 'efi_pstore' already in use: ignoring 'ramoops'"). This tells the
-    # core to accept only ramoops and let the EFI one pass. See
-    # docs/hard-hang-cstate.md.
-    "pstore.backend=ramoops"
   ];
-  boot.kernelModules = [ "ramoops" ];
 
   networking.hostName = "briefcase";
 
