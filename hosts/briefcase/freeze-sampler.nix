@@ -1,13 +1,15 @@
 { pkgs, ... }:
 
 # Forensics for the silent hard freezes: one TSV row every 2 s with the
-# CPU/GPU power state at that instant. Rows are fsynced, so when the machine
-# stops dead the last row is the last observation before it stopped. See
+# machine state at that instant — CPU/GPU power, journald's scheduler state,
+# NVMe write/discard counters, btrfs pending discard, and the default
+# route's NIC error counters. Rows are fsynced, so when the machine stops
+# dead the last row is the last observation before it stopped. See
 # docs/hard-hang-cstate.md.
 let
-  logDir = "/var/log/gpu-watch";
+  logDir = "/var/log/freeze-sampler";
 
-  gpuWatch = pkgs.writeText "gpu-watch.py" ''
+  freezeSampler = pkgs.writeText "freeze-sampler.py" ''
     import glob
     import os
     import time
@@ -20,7 +22,12 @@ let
     HEADER = (
         "ts\tuptime_s\tload1\tc1_us\tc2_us\tc3_us\tcpu_temp_mc\t"
         "gpu_cur_mhz\tgpu_act_mhz\trc6_ms\tthrottle\tgpu_energy_uj\t"
-        "gpu_temp_mc\tgpu_fan_rpm\tnvme0_temp_mc\tnvme1_temp_mc\n"
+        "gpu_temp_mc\tgpu_fan_rpm\tnvme0_temp_mc\tnvme1_temp_mc\t"
+        "nvme1_writes\tnvme1_write_sectors\tnvme1_in_flight\t"
+        "nvme1_discard_ops\tnvme1_discard_sectors\t"
+        "journald_state\tjournald_wchan\tbtrfs_discardable_bytes\t"
+        "net_dev\tnet_rx_err\tnet_tx_err\tnet_rx_drop\tnet_tx_drop\t"
+        "net_carrier_changes\n"
     )
 
 
@@ -80,6 +87,77 @@ let
         return read(path, "0")
 
 
+    _JOURNALD_PID = ""
+
+
+    def nvme_stat(index):
+        parts = read("/sys/block/nvme" + str(index) + "n1/stat").split()
+        if len(parts) < 14:
+            return ["0", "0", "0", "0", "0"]
+        # writes completed, sectors written, in-flight I/O,
+        # discards completed, sectors discarded
+        return [parts[4], parts[6], parts[8], parts[11], parts[13]]
+
+
+    def journald_pid():
+        global _JOURNALD_PID
+        # comm is truncated to TASK_COMM_LEN - 1 (15) characters, so the
+        # process shows up as "systemd-journal", not "systemd-journald".
+        if _JOURNALD_PID and read("/proc/" + _JOURNALD_PID + "/comm").startswith("systemd-journal"):
+            return _JOURNALD_PID
+        _JOURNALD_PID = ""
+        for entry in os.listdir("/proc"):
+            if entry.isdigit() and read("/proc/" + entry + "/comm").startswith("systemd-journal"):
+                _JOURNALD_PID = entry
+                break
+        return _JOURNALD_PID
+
+
+    def journald_state():
+        pid = journald_pid()
+        if not pid:
+            return ["?", "?"]
+        stat = read("/proc/" + pid + "/stat")
+        state = "?"
+        if ")" in stat:
+            tail = stat[stat.rfind(")") + 1:].split()
+            if tail:
+                state = tail[0]
+        return [state, read("/proc/" + pid + "/wchan") or "?"]
+
+
+    def btrfs_discardable():
+        total = 0
+        for path in glob.glob("/sys/fs/btrfs/*/discard/discardable_bytes"):
+            value = read(path)
+            if value.isdigit():
+                total += int(value)
+        return str(total)
+
+
+    def default_netdev():
+        for line in read("/proc/net/route").splitlines()[1:]:
+            parts = line.split()
+            if len(parts) > 1 and parts[1] == "00000000":
+                return parts[0]
+        return ""
+
+
+    def net_stats():
+        dev = default_netdev()
+        if not dev:
+            return ["", "0", "0", "0", "0", "0"]
+        base = "/sys/class/net/" + dev + "/statistics/"
+        return [
+            dev,
+            read(base + "rx_errors", "0"),
+            read(base + "tx_errors", "0"),
+            read(base + "rx_dropped", "0"),
+            read(base + "tx_dropped", "0"),
+            read("/sys/class/net/" + dev + "/carrier_changes", "0"),
+        ]
+
+
     def sample():
         uptime = read("/proc/uptime", "0 0").split()[0]
         load1 = read("/proc/loadavg", "0").split()[0]
@@ -100,6 +178,10 @@ let
             gpu_hwmon_attr("fan1_input", "0"),
             nvme_temp(0),
             nvme_temp(1),
+            *nvme_stat(1),
+            *journald_state(),
+            btrfs_discardable(),
+            *net_stats(),
         ]
         return "\t".join(fields) + "\n"
 
@@ -160,11 +242,11 @@ in
     "d ${logDir} 0755 root root -"
   ];
 
-  systemd.services.gpu-watch = {
-    description = "Sample CPU/GPU power states for hard-freeze forensics";
+  systemd.services.freeze-sampler = {
+    description = "Sample machine state for hard-freeze forensics";
     wantedBy = [ "multi-user.target" ];
     serviceConfig = {
-      ExecStart = "${pkgs.python3}/bin/python3 ${gpuWatch}";
+      ExecStart = "${pkgs.python3}/bin/python3 ${freezeSampler}";
       Restart = "always";
       RestartSec = "5s";
       Nice = 19;

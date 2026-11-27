@@ -205,7 +205,7 @@ machine died within two seconds of that sample. Uptime 15h12m. No stream had
 been connected since 01:10:17, and the journal holds no panic, MCE, AER, NVMe
 timeout, or btrfs error.
 
-The sampler (`/var/log/gpu-watch/last.log`; it survives a freeze and rotates
+The sampler (`/var/log/freeze-sampler/last.log`; it survives a freeze and rotates
 at 2 MiB) shows the machine was idle at the instant it stopped:
 
 | Item | Value at 02:40:31 |
@@ -429,11 +429,17 @@ kept for the record.
    2026-11-26 17:47: a KERN_ERR marker injected at uptime 540 s survived
    the warm reset and landed in the archive (2253 bytes), content
    confirmed by grep.
-4. **gpu-watch per-boot archives** (`hosts/briefcase/gpu/watch.nix`): the
-   sampler renames each finished boot's log to
-   `/var/log/gpu-watch/boot-YYYYmmdd-HHMMSS.log` (keeps 5) instead of
+4. **freeze-sampler per-boot archives** (`hosts/briefcase/freeze-sampler.nix`):
+   the sampler renames each finished boot's log to
+   `/var/log/freeze-sampler/boot-YYYYmmdd-HHMMSS.log` (keeps 5) instead of
    letting the 2 MiB rotation overwrite history; death-moment rows are
-   pinned to ≤2 s.
+   pinned to ≤2 s. Since 2026-11-27 the rows also carry journald's
+   scheduler state and wchan, `nvme1` write/discard counters, total btrfs
+   discardable bytes, and the default route's NIC error/drop/carrier
+   counters — the last ~70 s of the two most recent deaths had zero
+   journald lines while this sampler kept fsyncing, so the extension
+   targets that window. The unit and log directory were renamed from
+   `gpu-watch` when the sampler stopped being GPU-only.
 
 ### netconsole + ESP32 watchdog deployed (2026-11-26, evening)
 
@@ -495,7 +501,7 @@ at ~00:52:01 and the machine was back at 00:53:28. Findings:
 
 - Same silent signature at loglevel 7: the kernel printed nothing in its
   final hour; journal's last line is a routine Hermes health check.
-- **Sampler outlived journald by 19 s** (gpu-watch rows continue to
+- **Sampler outlived journald by 19 s** (freeze-sampler rows continue to
   00:52:01, readings nominal: load 0.6, CPU 46 °C, GPU idle 300 MHz).
   Matches freeze #16 (37 s). Working theory: the freeze takes out
   logging/block paths first while parts of userspace keep running.

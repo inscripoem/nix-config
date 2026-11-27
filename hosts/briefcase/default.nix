@@ -9,7 +9,9 @@
     # 2026-11-27: back to the A380 for the freeze-control experiment
     # (all three GPUs froze, hardware config is a proven constant).
     ./gpu/intel-arc-a380.nix
-    ./gpu/watch.nix
+    # Freeze forensics: 2 s sampler (CPU/GPU, journald state, NVMe
+    # write/discard, btrfs pending discard, NIC errors).
+    ./freeze-sampler.nix
     # PC-side half of the ESP32 freeze watchdog (~/dev/briefcase-watchdog):
     # netconsole + heartbeat + shutdown BYE.
     ./watchdog-pc.nix
