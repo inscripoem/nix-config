@@ -6,8 +6,13 @@
     ./disk-config.nix
     # Active GPU profile. Swap this line — and only this line — when the
     # card changes. Old profiles in ./gpu/ stay around for swap-back.
-    ./gpu/amd-polaris.nix
+    # 2026-11-27: back to the A380 for the freeze-control experiment
+    # (all three GPUs froze, hardware config is a proven constant).
+    ./gpu/intel-arc-a380.nix
     ./gpu/watch.nix
+    # PC-side half of the ESP32 freeze watchdog (~/dev/briefcase-watchdog):
+    # netconsole + heartbeat + shutdown BYE.
+    ./watchdog-pc.nix
   ];
 
   # Bootloader configuration for Briefcase (UEFI)
