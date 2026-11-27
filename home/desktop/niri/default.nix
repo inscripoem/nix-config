@@ -2,6 +2,13 @@
 let
   cfg = config.programs.niri;
 
+  # Primary render node pinned by the host's active GPU profile (see
+  # hosts/briefcase/gpu/*). Needed when a virtual-display driver card
+  # (hermes-kms) is loaded: without the pin the virtual card wins Smithay's
+  # primary_gpu rule and nothing can render. null on hosts whose profile
+  # does not set it — no pin, niri auto-selects.
+  primaryRenderDevice = osConfig.modules.hardware.primaryRenderDevice or null;
+
   # Append DMS optional includes so Settings pages detect "initialized"
   # and any GUI-changed values in ~/.config/niri/dms/*.kdl take effect.
   # These files are owned by the DMS GUI and NOT managed by this flake:
@@ -292,6 +299,8 @@ in
       # bring the app forward.
       debug = {
         "honor-xdg-activation-with-invalid-serial" = [ ];
+      } // lib.optionalAttrs (primaryRenderDevice != null) {
+        "render-drm-device" = primaryRenderDevice;
       };
 
       environment = {

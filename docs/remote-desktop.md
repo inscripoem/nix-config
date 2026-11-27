@@ -103,31 +103,40 @@ itself exists in 0.7.0).
 The out-of-tree DRM/KMS virtual-display driver is packaged
 ([pkgs/hermes-kms](../pkgs/hermes-kms/default.nix), v0.4.1, builds against
 the host kernel) and wired behind
-`modules.capabilities.hermes.virtualDisplay.enable` — currently **off**.
-The compositor runs a patched niri
-([pkgs/niri-hermes-fallback.patch](../pkgs/niri-hermes-fallback.patch)):
-a secondary DRM device whose renderer cannot support any plane format is
-degraded to display-only (primary allocator, linear buffers) instead of
-dropping the connector, and 8-bit linear render formats are synthesized
-because radeonsi's EGL does not list Linear among its dmabuf render
-formats. The primary GPU is pinned to the WX 5100 via the
-`render-drm-device` debug option in this host's home config (Smithay
-picks card0 — the virtual card — as primary otherwise).
+`modules.capabilities.hermes.virtualDisplay.enable` — **on since the
+A380 swap (2026-11-27)**.
 
-Progress with the full stack enabled (2026-11-12): the module loads, the
-pin holds, the degradation fires, `HERMES-1` is created at the client's
-negotiated resolution and becomes a real niri output (xwayland-satellite
-and DMS both see it), niri renders into the linear buffer and presents —
-scanout works. Two capture-path failures remain inside the
-hermes/hermes-kms dmabuf chain, both on the re-exported linear scanout
-buffer: zero-copy fails in radeonsi EGL import (`EGL_BAD_ALLOC 0x3003`),
-and the CPU-copy path fails `mmap EPERM` on the buffer the driver hands
-back. Neither is addressable from niri or from configuration; the driver
-repo ships a dedicated test (`hermes-imported-scanout-test`) for this
-exact flow. Re-enable the switch when upstream fixes the imported-object
-export/mmap handling (or niri gains direct PRIME scanout). The Artemis
-virtual-display toggle must stay off while the switch is off: sessions
-that request a virtual display fail with 503 instead of falling back.
+Two compositor-side fixes were required to make the virtual card usable
+under niri, shipped as
+[pkgs/niri-hermes-fallback.patch](../pkgs/niri-hermes-fallback.patch) and
+a per-profile primary render node pin
+(`modules.hardware.primaryRenderDevice`, set by each GPU profile in
+`hosts/briefcase/gpu/`, consumed by the shared niri config via osConfig):
+
+1. Smithay's multigpu model needs a per-device EGL/GLES renderer on every
+   secondary DRM device with an enabled output, and Mesa has no DRI driver
+   for the virtual card — the connector used to be dropped outright. The
+   patch degrades such devices to display-only (primary allocator, direct
+   PRIME scanout) when plane format negotiation fails.
+2. radeonsi's EGL does not list Linear among its dmabuf render formats
+   (iris does), so the display-only path's linear restriction filtered to
+   an empty set on AMD. The patch synthesizes 8-bit linear entries for
+   display-only devices.
+
+Verified end-to-end on the A380 (2026-11-27): HERMES-1 created at the
+client's resolution as a real niri output, scanout working, and
+**Hermes-KMS zero-copy capture at 1920x1080@60 captured, converted and
+encoded by VAAPI (iHD)** — no CPU-copy needed on Intel.
+
+On radeonsi (WX 5100 era, 2026-11-12) the same stack stopped one layer
+short: the display-only path worked up to scanout, but both capture paths
+failed on the re-exported linear scanout buffer — zero-copy failed
+radeonsi EGL import (`EGL_BAD_ALLOC 0x3003`), CPU-copy failed
+`mmap EPERM`. That is a radeonsi/Mesa-side limitation (iris lists Linear,
+radeonsi does not; the hermes-kms driver ships a dedicated test,
+`hermes-imported-scanout-test`, for this exact flow), documented here for
+anyone on AMD hardware: keep `virtualDisplay.enable` off there, and an
+Intel render GPU unlocks the whole feature.
 
 ## 4. Clipboard sync
 

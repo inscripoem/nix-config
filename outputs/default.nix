@@ -67,7 +67,7 @@ let
           # — sessions requesting a virtual display fail 503 instead of
           # falling back. See docs/remote-desktop.md section 3. Re-enable
           # once hermes-kms fixes the imported-object export/mmap handling.
-          virtualDisplay.enable = false;
+          virtualDisplay.enable = true;
           # Dux Greeter runs niri as dms-greeter. Use that session's direct
           # wlr-screencopy socket because root KMS capture hits
           # EGL_BAD_MATCH while importing the root capture frame on this host.
@@ -92,13 +92,28 @@ let
           # add "/games" back when the disk returns.
           fileSystems = [ "/" ];
         };
+        # Freeze-experiment night-class cut (2026-11-27, one variable class
+        # per night; see docs/hard-hang-cstate.md + briefcase-watchdog
+        # PLAN.md). REVERT once the freeze culprit is named:
+        # - nh-clean: nightly midnight store GC; two deaths (11-25 00:30,
+        #   11-27 00:51) sit inside its window. Store grows unchecked while
+        #   disabled — revert promptly.
+        # - smartd: full stop. The -s pause (11-24) kept the 30-min
+        #   attribute/temperature polling alive via NVMe admin passthrough
+        #   — the same command path as the 4/4 night-death self-tests.
+        # - btrfs autoScrub: same NVMe stress class (308 GiB in ~3 min).
+        # - hermes-watchdog user timer: 2-min-cadence device-teardown
+        #   churn whenever hermes half-wedges.
+        programs.nh.clean.enable = nixpkgs.lib.mkForce false;
+        services.smartd.enable = nixpkgs.lib.mkForce false;
+        services.btrfs.autoScrub.enable = nixpkgs.lib.mkForce false;
+        systemd.user.timers.hermes-watchdog.enable = nixpkgs.lib.mkForce false;
         # NCT6798 fan duty + ENE 6K7750 ARGB (Maxsun B760M D4 hardware).
         modules.capabilities.fan-argb.enable = true;
-        # T3 Code's `t3 service install` writes a systemd *user* unit
-        # (t3code.service); linger starts the user manager at boot and keeps
-        # it past logout, so the server answers phone/Tailscale clients
-        # without a desktop login. Declarative equivalent of
-        # `loginctl enable-linger` (see home/packs/ai/t3code.nix).
+        # Linger: greetd auto-login is off (2026-11-25, keyring-safe PAM
+        # login), so without this the user manager — hermes stream host,
+        # hermes-gateway, the cityu AI tunnel/guard, dsh-web — stays down
+        # from boot until someone logs in, killing headless remote access.
         users.users.${vars.username}.linger = true;
       };
     };
@@ -137,7 +152,50 @@ let
 
   nixosConfigurations = nixpkgs.lib.mapAttrs (name: spec:
     mkNixos (spec // { inherit name; })
-  ) nixosHosts;
+  ) nixosHosts // {
+    # Temporary live-debug ISO for the hard-freeze control experiment
+    # (docs/hard-hang-cstate.md, freeze series 2026-11): a pristine installer
+    # environment carrying ONLY the freeze-debug kernel params (netconsole to
+    # the ESP32 watchdog + loglevel=7) and the same latest kernel series as
+    # briefcase, so the kernel-version axis stays identical. Booted overnight
+    # as a control against the configured system:
+    #   * live env freezes too -> configuration and install layers are
+    #     excluded; suspicion moves to firmware/hardware.
+    #   * live env survives -> the configuration layer becomes the prime
+    #     suspect; bisect by nights (suspend services, toggle kernelParams
+    #     one at a time).
+    # The ESP32 watchdog stays quiet all night (no heartbeat service on
+    # live -> the "ping alive, heartbeat lost" notify branch), then pushes
+    # recovery-exhausted alerts to ntfy if the live env freezes.
+    # Build: nix build .#nixosConfigurations.live-debug.config.system.build.isoImage
+    # NOTE: remove this entry once the freeze root cause is found.
+    live-debug = nixpkgs.lib.nixosSystem {
+      system = "x86_64-linux";
+      modules = [
+        "${nixpkgs}/nixos/modules/installer/cd-dvd/installation-cd-minimal.nix"
+        ({ lib, pkgs, ... }: {
+          # Same kernel series as briefcase (linuxPackages_latest of this
+          # pinned nixpkgs).
+          boot.kernelPackages = lib.mkForce pkgs.linuxPackages_latest;
+          # The installer cd enables zfs support by default; zfs for kernel
+          # 7.3 is marked broken in this nixpkgs snapshot and the live env
+          # has no use for it.
+          boot.supportedFilesystems.zfs = lib.mkForce false;
+          boot.kernelModules = [ "netconsole" ];
+          boot.kernelParams = [
+            # src-ip empty: binds to whatever address enp5s0 gets from DHCP.
+            "netconsole=@/enp5s0,6666@192.168.0.90/"
+            "loglevel=7"
+          ];
+          # Morning forensics over SSH (board netlog/events are also on HTTP
+          # at 192.168.0.90).
+          services.openssh.enable = true;
+          users.users.root.openssh.authorizedKeys.keys =
+            [ (builtins.readFile ../keys/ssh-ed25519.pub) ];
+        })
+      ];
+    };
+  };
 
   # macOS hosts use only fields consumed by the Darwin assembler. Deployment
   # stays local (darwin-rebuild); colmena/deploy-rs are NixOS-only.

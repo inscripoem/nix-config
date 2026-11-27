@@ -41,4 +41,16 @@
     nvtopPackages.amd
     radeontop
   ];
+
+  # Stable render-node path of this card. Compositors that pin their primary
+  # device (niri's render-drm-device) need it whenever a virtual-display
+  # driver (hermes-kms, card0) is loaded alongside: without the pin the
+  # virtual card wins Smithay's primary_gpu rule and nothing can render.
+  options.modules.hardware.primaryRenderDevice = lib.mkOption {
+    type = lib.types.nullOr lib.types.str;
+    default = null;
+    description = "Render node path of the active GPU profile's card.";
+  };
+  config.modules.hardware.primaryRenderDevice =
+    "/dev/dri/by-path/pci-0000:01:00.0-render";
 }
