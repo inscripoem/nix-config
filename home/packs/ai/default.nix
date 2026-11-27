@@ -19,7 +19,6 @@ in
     ./dsh.nix
     ./magpie.nix
     ./cc-switch.nix
-    ./t3code.nix
   ];
 
   options.packs.ai.enable = lib.mkEnableOption "AI CLI toolchain (aichat + llm-agents.*)";
