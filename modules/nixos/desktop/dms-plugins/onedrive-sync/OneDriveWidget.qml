@@ -3,20 +3,15 @@
 // Bar pill is a bare cloud icon; clicking opens a popout with the status
 // breakdown. Data sources:
 //   1. `~/.config/onedrive/monitor-status.json` — the official machine-
-//      readable interface published by monitor mode (onedrive >= 2.5.12).
-//      Read with `cat` via Process: Qt disables file:// XMLHttpRequest GET
-//      unless QML_XHR_ALLOW_FILE_READ is set, which the DMS service does
-//      not set. When present it is the sole status source and the probe
-//      below never runs. Re-read on the liveness cadence.
+//      readable interface published by monitor mode (onedrive >= 2.5.12,
+//      pinned by nixpkgs in this flake), consumed event-driven via a
+//      Quickshell FileView (watchChanges): the monitor rewrites the file on
+//      every state transition and the pill updates immediately. The
+//      liveness tick re-reads the file as a safety net so a dropped
+//      filesystem watch self-heals within one poll interval. Sole status
+//      source; when absent the widget waits instead of probing.
 //   2. `systemctl --user is-active onedrive` — liveness, cheap, fast cadence.
-//   3. `onedrive --display-sync-status` — convergence probe for clients
-//      without monitor-status.json (2.5.11): one API call and a full
-//      sync_dir filesystem scan per run (~10s), so it runs on a slow
-//      cadence only. This is a no-sync operation: it queries a dry-run copy
-//      of items.sqlite3 and never touches the singleton lock, so it is safe
-//      alongside the running monitor. On 2.5.11 it can crash on nameless
-//      delta tombstones (upstream bug) — rendered as the "error" state.
-//   4. `journalctl --user -u onedrive` — info-level transfer lines, parsed
+//   3. `journalctl --user -u onedrive` — info-level transfer lines, parsed
 //      into the "This cycle" and "Last transfer" rows. The client has no
 //      per-file byte progress; only large-upload sessions log a percentage.
 import QtQuick
@@ -32,12 +27,7 @@ PluginComponent {
 
     layerNamespacePlugin: "onedrive-sync"
 
-    // "@onedrive@" is substituted with the absolute store path at build time
-    // (see dms-shell.nix): the DMS session PATH does not reliably carry the
-    // per-user profile bin dir, so a bare "onedrive" lookup can fail.
-    property string onedriveBin: pluginData.onedrivePath || "@onedrive@"
     readonly property int livenessInterval: (pluginData.pollInterval ?? 15) * 1000
-    readonly property int checkInterval: (pluginData.checkInterval ?? 300) * 1000
     readonly property string homeDir: Quickshell.env("HOME") || ""
     readonly property string syncDir: homeDir + "/OneDrive"
     readonly property string statusFilePath: homeDir + "/.config/onedrive/monitor-status.json"
@@ -47,8 +37,8 @@ PluginComponent {
     // unknown|stopped|synced|syncing|pending|offline|error
     property string syncState: "unknown"
     property date lastCheck: new Date(0)
-    property bool checking: false
-    // Set while the JSON source is live; probe-only counters below.
+    // Set while the JSON source is live; drives the detail rows and the
+    // error-state message wording.
     property bool statusFileAlive: false
     property int lastCycleFailures: 0
     // Current monitor cycle start (from the status file); scopes the journal
@@ -59,7 +49,7 @@ PluginComponent {
     property var transferInfo: null
 
     readonly property string iconName: {
-        if (checking || syncState === "syncing")
+        if (syncState === "syncing")
             return "sync";
         if (syncState === "stopped")
             return "cloud_off";
@@ -83,8 +73,6 @@ PluginComponent {
     }
 
     readonly property string stateText: {
-        if (checking)
-            return "Checking";
         if (syncState === "stopped")
             return "Stopped";
         if (syncState === "synced")
@@ -96,13 +84,11 @@ PluginComponent {
         if (syncState === "offline")
             return "Offline";
         if (syncState === "error")
-            return "Check failed";
+            return "Error";
         return "Unknown";
     }
 
     readonly property string stateMessage: {
-        if (checking)
-            return "Querying Microsoft OneDrive…";
         if (syncState === "stopped")
             return "The onedrive service is not running.";
         if (syncState === "synced") {
@@ -120,11 +106,8 @@ PluginComponent {
         }
         if (syncState === "offline")
             return "Microsoft OneDrive is not reachable.";
-        if (syncState === "error") {
-            if (statusFileAlive)
-                return "The last cycle did not complete cleanly. Check the service journal.";
-            return "The status query itself failed (known onedrive 2.5.11 bug with nameless delta items). The monitor may still be syncing fine.";
-        }
+        if (syncState === "error")
+            return "The last cycle did not complete cleanly. Check the service journal.";
         return "Waiting for the first sync cycle to complete.";
     }
 
@@ -206,6 +189,67 @@ PluginComponent {
         return isNaN(d.getTime()) ? null : d;
     }
 
+    // Map the 2.5.12 monitor-status document onto this widget's states.
+    // Field semantics per upstream docs: process.state is syncing|idle|
+    // degraded; sync.last_cycle.result is success|partial_failure|
+    // service_unreachable|time_unsafe|interrupted|never_run.
+    function jsonToState(data) {
+        var reach = data.conditions && data.conditions.onedrive_reachability;
+        if (reach === "unreachable")
+            return "offline";
+        if (data.process && data.process.state === "syncing")
+            return "syncing";
+        var lc = (data.sync && data.sync.last_cycle) || {};
+        lastCycleFailures = (lc.download_failures || 0)
+            + (lc.upload_failures || 0)
+            + (lc.recycle_bin_failures || 0);
+        switch (lc.result) {
+            case "success":
+                return "synced";
+            case "partial_failure":
+                return "pending";
+            case "service_unreachable":
+                return "offline";
+            case "time_unsafe":
+            case "interrupted":
+                return "error";
+            default:
+                // never_run or absent: monitor just started, first cycle
+                // has not finished yet.
+                return "unknown";
+        }
+    }
+
+    // Parse the current FileView content. Called on every successful load
+    // and again after the liveness probe resolves: the first load can race
+    // the probe, and the parse guard below skips the state update while
+    // serviceActive is still false.
+    function parseStatusDoc() {
+        var out = statusFileView.text();
+        if (!out) {
+            statusFileAlive = false;
+            return;
+        }
+        try {
+            var data = JSON.parse(out);
+            statusFileAlive = true;
+            cycleStart = parseTs(data.process && data.process.current_cycle_started_at);
+            // The file is removed on an orderly shutdown but can be
+            // left behind by an abnormal exit; never let a stale
+            // document override the liveness probe's stopped state.
+            if (!serviceActive)
+                return;
+            syncState = jsonToState(data);
+            var ok = parseTs(data.sync && data.sync.last_successful_sync_at);
+            if (ok)
+                lastCheck = ok;
+        } catch (e) {
+            // text() can observe a mid-rewrite document; the next
+            // transition or liveness tick reloads and heals.
+            statusFileAlive = false;
+        }
+    }
+
     // The client publishes no per-file state beyond the monitor-status
     // document, so transfer detail comes from its info-level journal lines.
     // Only events are logged (start/end and large-upload percentages); the
@@ -285,64 +329,16 @@ PluginComponent {
         livenessProc.running = true;
     }
 
-    function runStatusCheck() {
-        // If the official status file exists (onedrive >= 2.5.12), it owns
-        // the status and the probe never runs.
-        if (statusFileAlive)
-            return;
-        // Startup race: systemctl can exit before the status-file read
-        // completes. Wait for that read instead of running a full probe.
-        if (statusFileProc.running)
-            return;
-        if (!serviceActive || statusProc.running)
-            return;
-        checking = true;
-        statusProc.lines = [];
-        statusProc.command = ["sh", "-c", onedriveBin + " --display-sync-status 2>&1"];
-        statusProc.running = true;
-    }
+    // Event-driven consumption of the official status document: watchChanges
+    // fires on every monitor rewrite, no polling subprocess involved.
+    FileView {
+        id: statusFileView
 
-    function checkStatusFile() {
-        if (statusFileProc.running)
-            return;
-        statusFileProc.lines = [];
-        statusFileProc.running = true;
-    }
-
-    // Map the 2.5.12 monitor-status document onto this widget's states.
-    // Field semantics per upstream docs: process.state is syncing|idle|
-    // degraded; sync.last_cycle.result is success|partial_failure|
-    // service_unreachable|time_unsafe|interrupted|never_run.
-    function jsonToState(data) {
-        var reach = data.conditions && data.conditions.onedrive_reachability;
-        if (reach === "unreachable")
-            return "offline";
-        if (data.process && data.process.state === "syncing")
-            return "syncing";
-        var lc = (data.sync && data.sync.last_cycle) || {};
-        lastCycleFailures = (lc.download_failures || 0)
-            + (lc.upload_failures || 0)
-            + (lc.recycle_bin_failures || 0);
-        switch (lc.result) {
-            case "success":
-                return "synced";
-            case "partial_failure":
-                return "pending";
-            case "service_unreachable":
-                return "offline";
-            case "time_unsafe":
-            case "interrupted":
-                return "error";
-            default:
-                // never_run or absent: monitor just started, first cycle
-                // has not finished yet.
-                return "unknown";
-        }
-    }
-
-    Component.onCompleted: {
-        runLiveness();
-        checkStatusFile();
+        path: root.statusFilePath
+        watchChanges: true
+        onFileChanged: reload()
+        onLoaded: root.parseStatusDoc()
+        onLoadFailed: root.statusFileAlive = false
     }
 
     Process {
@@ -360,46 +356,12 @@ PluginComponent {
             if (!root.serviceActive) {
                 root.syncState = "stopped";
             } else if (root.syncState === "stopped" || root.syncState === "unknown") {
-                root.runStatusCheck();
+                root.parseStatusDoc();
             }
-            root.checkStatusFile();
+            // Watcher-drop safety net: re-read the document so a missed
+            // fileChanged self-heals within one liveness tick.
+            statusFileView.reload();
             root.runJournal();
-        }
-    }
-
-    Process {
-        id: statusFileProc
-
-        property var lines: []
-
-        command: ["sh", "-c", "cat '" + root.statusFilePath + "' 2>/dev/null"]
-
-        stdout: SplitParser {
-            onRead: line => statusFileProc.lines.push(line)
-        }
-
-        onExited: exitCode => {
-            const out = statusFileProc.lines.join("\n");
-            if (exitCode !== 0 || !out) {
-                root.statusFileAlive = false;
-                return;
-            }
-            try {
-                const data = JSON.parse(out);
-                root.statusFileAlive = true;
-                root.cycleStart = root.parseTs(data.process && data.process.current_cycle_started_at);
-                // The file is removed on an orderly shutdown but can be
-                // left behind by an abnormal exit; never let a stale
-                // document override the liveness probe's stopped state.
-                if (!root.serviceActive)
-                    return;
-                root.syncState = root.jsonToState(data);
-                const ok = root.parseTs(data.sync && data.sync.last_successful_sync_at);
-                if (ok)
-                    root.lastCheck = ok;
-            } catch (e) {
-                root.statusFileAlive = false;
-            }
         }
     }
 
@@ -417,49 +379,12 @@ PluginComponent {
         }
     }
 
-    Process {
-        id: statusProc
-
-        property var lines: []
-
-        stdout: SplitParser {
-            onRead: line => statusProc.lines.push(line)
-        }
-
-        onExited: exitCode => {
-            const out = statusProc.lines.join("\n");
-            root.checking = false;
-            root.lastCheck = new Date();
-            const reached = out.indexOf("Successfully reached") !== -1;
-            const noPending = out.indexOf("no pending changes") !== -1;
-            // The 2.5.11 status query can crash parsing a delta item without
-            // a "name" key (JSONException, exit 1) — that is a probe error,
-            // not evidence of pending work.
-            if (!reached)
-                root.syncState = "offline";
-            else if (exitCode !== 0)
-                root.syncState = "error";
-            else if (noPending)
-                root.syncState = "synced";
-            else
-                root.syncState = "pending";
-        }
-    }
-
     Timer {
         interval: root.livenessInterval
         running: true
         repeat: true
         triggeredOnStart: true
         onTriggered: root.runLiveness()
-    }
-
-    Timer {
-        interval: root.checkInterval
-        running: true
-        repeat: true
-        triggeredOnStart: true
-        onTriggered: root.runStatusCheck()
     }
 
     horizontalBarPill: Component {
@@ -596,67 +521,29 @@ PluginComponent {
                         }
                     }
 
-                    Row {
+                    StyledRect {
                         width: parent.width
-                        spacing: Theme.spacingM
+                        height: 40
+                        radius: Theme.cornerRadius
+                        color: openArea.containsMouse ? Theme.surfaceContainerHighest : Theme.surfaceContainerHigh
+                        border.color: Theme.outlineStrong
+                        border.width: 1
 
-                        StyledRect {
-                            width: (parent.width - Theme.spacingM) / 2
-                            height: 40
-                            radius: Theme.cornerRadius
-                            color: openArea.containsMouse ? Theme.surfaceContainerHighest : Theme.surfaceContainerHigh
-                            border.color: Theme.outlineStrong
-                            border.width: 1
-
-                            StyledText {
-                                anchors.centerIn: parent
-                                text: "Open folder"
-                                font.pixelSize: Theme.fontSizeSmall
-                                color: Theme.surfaceText
-                            }
-
-                            MouseArea {
-                                id: openArea
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: {
-                                    Quickshell.execDetached(["xdg-open", root.syncDir]);
-                                    popoutRoot.closePopout();
-                                }
-                            }
+                        StyledText {
+                            anchors.centerIn: parent
+                            text: "Open folder"
+                            font.pixelSize: Theme.fontSizeSmall
+                            color: Theme.surfaceText
                         }
 
-                        // The manual probe only exists for the pre-2.5.12
-                        // fallback; with monitor-status.json live the file is
-                        // refreshed by the monitor itself.
-                        StyledRect {
-                            visible: !root.statusFileAlive
-                            width: (parent.width - Theme.spacingM) / 2
-                            height: 40
-                            radius: Theme.cornerRadius
-                            color: refreshArea.containsMouse ? Theme.surfaceContainerHighest : Theme.surfaceContainerHigh
-                            border.color: Theme.outlineStrong
-                            border.width: 1
-
-                            StyledText {
-                                anchors.centerIn: parent
-                                text: root.checking ? "Checking…" : "Refresh now"
-                                font.pixelSize: Theme.fontSizeSmall
-                                color: Theme.surfaceText
-                            }
-
-                            MouseArea {
-                                id: refreshArea
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                enabled: !root.checking
-                                onClicked: {
-                                    root.runStatusCheck();
-                                    ToastService.showInfo("OneDrive: convergence check started");
-                                    popoutRoot.closePopout();
-                                }
+                        MouseArea {
+                            id: openArea
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                Quickshell.execDetached(["xdg-open", root.syncDir]);
+                                popoutRoot.closePopout();
                             }
                         }
                     }

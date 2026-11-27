@@ -18,7 +18,7 @@ PluginSettings {
 
     StyledText {
         width: parent.width
-        text: "Intervals apply after the shell restarts. The convergence check runs 'onedrive --display-sync-status', which costs one API call and scans the sync directory, so keep it on a slow cadence."
+        text: "Status comes from the client's monitor-status.json, updated event-driven the moment the monitor rewrites it; the service journal supplies transfer detail. Only the liveness cadence is tunable."
         font.pixelSize: Theme.fontSizeSmall
         color: Theme.surfaceVariantText
         wrapMode: Text.WordWrap
@@ -27,28 +27,10 @@ PluginSettings {
     SliderSetting {
         settingKey: "pollInterval"
         label: "Service liveness poll interval"
-        description: "How often to ask systemd whether the onedrive service is running."
+        description: "How often to ask systemd whether the onedrive service is running. Doubles as the status-file re-read safety net."
         defaultValue: 15
         minimum: 5
         maximum: 120
         unit: "sec"
-    }
-
-    SliderSetting {
-        settingKey: "checkInterval"
-        label: "Convergence check interval"
-        description: "How often to run a full sync-status check against Microsoft OneDrive."
-        defaultValue: 300
-        minimum: 120
-        maximum: 1800
-        unit: "sec"
-    }
-
-    StringSetting {
-        settingKey: "onedrivePath"
-        label: "onedrive binary"
-        description: "Command or path used to query sync status. Leave empty to use the Nix store binary bundled with this plugin."
-        placeholder: "(bundled onedrive)"
-        defaultValue: ""
     }
 }

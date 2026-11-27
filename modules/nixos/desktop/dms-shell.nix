@@ -7,10 +7,6 @@ let
     rev = "7e3ade68c2d04ae3a0dff42b69357ae3e03d0732";
     hash = "sha256-+mgtyRStSE75f0e5uH2+6WDm1YeY/zIG3OFF73bYAf8=";
   };
-  # Single source of truth for the plugin's version: bumping plugin.json
-  # updates the derivation name too, so generation diffs render bumps as
-  # plain version changes.
-  onedriveSyncManifest = lib.importJSON ./dms-plugins/onedrive-sync/plugin.json;
   argbFansManifest = lib.importJSON ./dms-plugins/argb-fans/plugin.json;
 in
 {
@@ -44,17 +40,9 @@ in
       };
 
       # In-repo plugin: OneDrive sync status pill (see dms-plugins/onedrive-sync).
-      # The widget's onedrive binary reference is substituted to an absolute
-      # store path at build time: the DMS session PATH does not reliably
-      # carry the per-user profile bin dir, so PATH lookup is not safe.
       onedriveSync = {
         enable = true;
-        src = pkgs.runCommand "dms-plugin-onedrive-sync-${onedriveSyncManifest.version}" { } ''
-          mkdir -p $out
-          cp -r ${./dms-plugins/onedrive-sync}/. $out/
-          substituteInPlace $out/OneDriveWidget.qml \
-            --replace '@onedrive@' '${pkgs.onedrive}/bin/onedrive'
-        '';
+        src = ./dms-plugins/onedrive-sync;
       };
 
       # In-repo plugin: CPU fan duty + motherboard ARGB control (see

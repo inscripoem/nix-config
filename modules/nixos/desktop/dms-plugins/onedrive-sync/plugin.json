@@ -1,8 +1,8 @@
 {
     "id": "onedriveSync",
     "name": "OneDrive Sync",
-    "description": "OneDrive sync status pill for the DankBar: service liveness plus convergence checks, with a detail popout.",
-    "version": "1.4.1",
+    "description": "OneDrive sync status pill for the DankBar: event-driven monitor status plus service liveness, with a detail popout.",
+    "version": "1.5.0",
     "author": "inscripoem",
     "icon": "cloud",
     "type": "widget",
