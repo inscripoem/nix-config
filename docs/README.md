@@ -13,6 +13,7 @@ selection, module layout, and deployment commands.
 | SSH authentication and Git signing | [1Password integration](ssh-agent.md) |
 | Shell history | [Atuin and Zsh](atuin-zsh.md) |
 | Running unpackaged software | [Ad-hoc software tools](adhoc-software.md) |
+| Magpie plugin browser sign-ins | [Chromium discovery and one-off re-login](magpie-plugin-browser-login.md) |
 | Chinese input | [Rime](rime-nixos.md) |
 | SiYuan packaging | [Workspace permissions](siyuan-workspace-perms.md) |
 | Remote access before login | [Sunshine and SDDM](remote-desktop.md) |
