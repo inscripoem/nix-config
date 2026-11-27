@@ -17,3 +17,6 @@ Sessionx.vim
 .vscode/*
 !.vscode/settings.json
 !.vscode/extensions.json
+
+# ZCode session data (AI assistant cache, never commit)
+.zcode/
