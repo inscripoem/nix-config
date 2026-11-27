@@ -401,20 +401,99 @@ kept for the record.
    letting the 2 MiB rotation overwrite history; death-moment rows are
    pinned to ≤2 s.
 
+### netconsole + ESP32 watchdog deployed (2026-11-26, evening)
+
+Replacement for the removed pstore line. Hardware: ESP32-C3 SuperMini on
+an always-on USB charger, static IP 192.168.0.90 (inside the router's
+reserved <100 range, outside the DHCP pool; also answers to
+`briefcase-watchdog.local` via mDNS), firmware in
+`~/dev/briefcase-watchdog` (PlatformIO + Arduino). PC side:
+`hosts/briefcase/watchdog-pc.nix`.
+
+1. **netconsole**: modern kernels removed the boot parameter — this one
+   ignores it silently — so the target is configured via configfs by the
+   `netconsole-setup.service` oneshot in `hosts/briefcase/watchdog-pc.nix`:
+   dev_name=enp5s0, remote_ip=192.168.0.90, remote_port=6666. dev_name-only
+   binds to the NIC's current address, so a DHCP lease change on the PC
+   does not break it. Verified end to end 2026-11-26 ~23:20: a KERN_ERR
+   marker written to /dev/kmsg landed in the ESP32's log at
+   `http://192.168.0.90/log`. Deployment gotchas, all three hit live: the
+   setup script must not call modprobe (kmod is not in the unit's PATH —
+   load the module via `boot.kernelModules`); systemd's stock
+   sys-kernel-config.mount skips itself whenever the configfs module is
+   already loaded, so the service mounts configfs itself instead of a
+   fileSystems entry; and a netconsole target that persisted across a
+   configfs unmount/remount stays enabled, and enabled targets reject
+   attribute writes — the script writes `enabled=0` before the attributes.
+   Gotcha: a marker written immediately after target enable is lost while
+   the netpoll neighbour entry is still resolving — steady-state delivery
+   is unaffected.
+   plus `boot.kernelModules = [ "netconsole" ]` (the kernel keeps the
+   cmdline param and applies it when the module registers). Every console
+   printk line lands in the ESP32's LittleFS ring buffer (~192 KB) in real
+   time — immune to freeze, reset and power cut.
+2. **consoleLogLevel 7** (was the default 4): info-level breadcrumbs now
+   reach the console and therefore netconsole. Set via
+   `boot.consoleLogLevel`, not a raw `loglevel=` kernelParam — NixOS
+   appends its own `loglevel=` near the end of the cmdline and a duplicate
+   raw param loses to it (last occurrence wins).
+3. **heartbeat**: `briefcase-heartbeat.service` sends a UDP
+   `HB seq=… up=…s` packet to :6666 every 30 s. The firmware disarms on
+   `BYE`, which `ExecStop` sends when the service stops inside every
+   shutdown/reboot cascade — a clean shutdown is never mistaken for a
+   freeze.
+4. **ESP32 watchdog logic**: heartbeat silent >180 s while the PWR_LED
+   classifies "on" → PWR_BTN optocoupler long-press sequence (5 s hold =
+   hard off, 2 s gap, 0.2 s tap = power on). The reset line is not used
+   for recovery (measured dead in the frozen state twice). Web console at
+   `http://192.168.0.90` or `http://briefcase-watchdog.local` (status, log,
+   arm/disarm, remote pulses).
+
+Unwired-first deployment: the optocoupler outputs and button/LED inputs
+are not connected yet; netconsole receiving works immediately, recovery
+activates when the wiring lands. A manual power cycle is the interim
+recovery (netconsole evidence survives it by design).
+
+### Freeze 2026-11-27 00:51:42 (first with the full camera chain live)
+
+Freeze #18. The 21:18 boot died at 00:51:42 after 3.5 h; user power-cycled
+at ~00:52:01 and the machine was back at 00:53:28. Findings:
+
+- Same silent signature at loglevel 7: the kernel printed nothing in its
+  final hour; journal's last line is a routine Hermes health check.
+- **Sampler outlived journald by 19 s** (gpu-watch rows continue to
+  00:52:01, readings nominal: load 0.6, CPU 46 °C, GPU idle 300 MHz).
+  Matches freeze #16 (37 s). Working theory: the freeze takes out
+  logging/block paths first while parts of userspace keep running.
+- The ESP32 netconsole ring held the previous boot's last console lines
+  AND the fresh boot's early lines across the user's power cut — the
+  camera survives recovery power cuts by design. (The board itself lost
+  power during the cut — it was still on host USB then; it has since
+  moved to an independent charger.)
+- The watchdog did not fire: total downtime (2 m 46 s) was below the
+  180 s heartbeat threshold. Correct per design — short freezes are the
+  user's domain (they beat the watchdog by walking over), long ones are
+  its domain.
+- Side-quest: the same power cut corrupted six half-written nix store
+  paths from an interrupted build; repaired per procedure (verify →
+  delete empty .drv per nix#11148 → verify → rebuild, see
+  briefcase-watchdog PLAN.md for the full chain).
+
 ### Open items
 
-- The reset line has been unresponsive in the frozen state (two
-  observations, possibly display-freeze confusion); next freeze: press
-  reset, wait 90 s, ping 192.168.0.235 from a phone — reachable means the
-  line works in the frozen state. ESP32 firmware therefore plans layered
-  recovery (reset pulse, then relay power-cycle fallback) plus the
-  netconsole UDP receiver, which is unaffected by the frozen state.
-- `loglevel=4` limits the pstore console to ERR+; raising to 7 would also
-  capture WARNING-level breadcrumbs (proposed, not yet applied).
+- End-to-end netconsole verification pending: after the next `nhs`, send
+  a `logger` line and confirm it appears at
+  `http://192.168.0.90/log`; during the next freeze, harvest the ESP32
+  tail instead of relying on the journal.
 - Memory pairing done 2026-11-26 (two CMK16GX4M2A2400C14, mixed sticks
-  removed); freeze behaviour on the paired set is being observed.
+  removed); freeze behaviour on the paired set is being observed. Four
+  freezes on the evening of 2026-11-26 (20:42, 21:08, 21:15, worst
+  spacing 7 min) before the watchdog went live.
 - BIOS settings photos still outstanding (effects-side readout done:
   C-states capped at C1, PL1=220 W/PL2=253 W against a 65 W-class CPU,
-  Above-4G on, Secure Boot off, GPU link Gen3 x16 ASPM disabled). Board:
+  Above-4G on, Secure Boot off, GPU link Gen3 x16 ASPM disabled; AC Power
+  Loss = Power On confirmed from the MAXSUN_OCSETUP variable). Board:
   Maxsun MS-Terminator B760M D4, BIOS H7.8G (2025-06-29), CPU string
   "i5-13400TEF" (OEM-suffix variant).
+- Optocoupler wiring (GPIO5→JFP1 PWR_BTN, GPIO4→RESET, GPIO6/7 case
+  buttons, GPIO20 PWR_LED) to land when the connectors arrive.
