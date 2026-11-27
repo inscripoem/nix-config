@@ -81,6 +81,7 @@
 let
   cfg = config.modules.capabilities.hermes;
   hermes = pkgs.hermes;
+  greeterMode = !cfg.prelogin;
 
   # Out-of-tree virtual-display kernel module, built against THIS host's
   # kernel package set (kernelModuleMakeFlags carries the matching
@@ -304,6 +305,19 @@ in
       '';
     };
 
+    prelogin = lib.mkEnableOption ''
+      upstream's prelogin mode: hermes starts at boot with the user
+      manager and streams the greetd login screen through the hermes-kms
+      virtual display, carrying on into the desktop without breaking the
+      client connection. Replaces the greeter/user dual-service handoff
+      (which breaks the stream for ~5-8s at login). Experimental
+      upstream: only ever run on KDE+SDDM; greetd+dms-greeter(niri) is
+      untested. Requires virtualDisplay.enable. The service then reads
+      the default-path config (~/.config/hermes/hermes.conf), so keep
+      virtual_display_backend = hermes_kms in that file. Rollback:
+      disable this, nhs switch.
+    '';
+
     greeterWaylandUser = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
       default = null;
@@ -425,7 +439,8 @@ in
     # Both directions are driven by autoLogin.enable alone; toggling that
     # option needs no edits here or in hosts/briefcase/gpu/amd-polaris.nix.
     systemd.services =
-      lib.mkIf (!config.services.displayManager.autoLogin.enable) {
+      lib.mkIf
+        (!config.services.displayManager.autoLogin.enable && !cfg.prelogin) {
         hermes-greeter = {
           description = "Hermes — pre-login greeter stream";
           requires = [ "display-manager.service" ];
@@ -478,10 +493,15 @@ in
     # process release the streaming ports before the new one binds.
     systemd.user.services.hermes = {
       description = "Hermes — desktop stream host";
-      wantedBy = [ "graphical-session.target" ];
-      partOf = [ "graphical-session.target" ];
-      wants = [ "graphical-session.target" ];
-      after = [ "graphical-session.target" ];
+      # prelogin: start at boot with the user manager (no graphical
+      # session exists yet) and stay running across session transitions,
+      # so the client connection carries from the login screen into the
+      # desktop without a break.
+      wantedBy = lib.optionals cfg.prelogin [ "default.target" ]
+        ++ lib.optionals (!cfg.prelogin) [ "graphical-session.target" ];
+      partOf = lib.optionals (!cfg.prelogin) [ "graphical-session.target" ];
+      wants = lib.optionals (!cfg.prelogin) [ "graphical-session.target" ];
+      after = lib.optionals (!cfg.prelogin) [ "graphical-session.target" ];
 
       startLimitIntervalSec = 500;
       startLimitBurst = 5;
@@ -503,11 +523,13 @@ in
 
       serviceConfig = {
         ExecStart = "${hermes}/bin/hermes ${hermesConfigFile}";
-        ExecStartPre = lib.optionals (!config.services.displayManager.autoLogin.enable) [
+        ExecStartPre = lib.optionals
+          (!config.services.displayManager.autoLogin.enable && !cfg.prelogin) [
           "${pkgs.systemd}/bin/systemctl stop hermes-greeter.service"
           hermesPortWait
         ];
-        ExecStopPost = lib.optionals (!config.services.displayManager.autoLogin.enable) [
+        ExecStopPost = lib.optionals
+          (!config.services.displayManager.autoLogin.enable && !cfg.prelogin) [
           "${pkgs.systemd}/bin/systemctl start hermes-greeter.service"
         ];
         Restart = "on-failure";
