@@ -54,6 +54,40 @@ comparison points for a recurrence, not fresh measurements or proof of a cause.
 Device addresses can change after hardware changes. Confirm the PCIe topology
 before comparing the recorded switch path with a new boot.
 
+### The GPU-path PCIe switch is inside the Arc card
+
+The `0000:01:00.0` "switch" in the table above is not an adapter, riser, or
+motherboard component: Intel Arc GPUs integrate a PCIe switch on the card
+itself. A kernel patch by Ilpo Järvinen describes `8086:4fa0` / `8086:4fa1`
+(upstream) and `8086:4fa4` (downstream) as "PCI switches integrated into
+Intel Arc GPUs"; community `lspci` dumps show A770/A750 at `4fa0` and the
+A380 at `4fa1`, always with `4fa4` downstream and the DG2 audio function on
+a separate downstream port. Intel support article 000094587 states that the
+card's internal node hierarchy always reports Gen1 x1 and that only the
+bridge nearest the host shows the trained link, so the endpoint's Gen1 x1 is
+a reporting quirk, not a downtrained link.
+
+Measured on briefcase (2026-11-27, Sparkle A380, subsystem `172f:4194`):
+
+| Node | Reported link |
+|---|---|
+| `00:01.0` CPU PEG root port | 16 GT/s x8 |
+| `01:00.0` switch upstream (`4fa1`) | 16 GT/s x8 |
+| `02:01.0` switch downstream (`4fa4`) | 2.5 GT/s x1 |
+| `03:00.0` A380 | 2.5 GT/s x1 |
+
+The host link is Gen4 x8, the A380's native width. Consequences:
+
+- Do not treat the switch as a separate component, variable, or suspect.
+- To check link width, read the CPU root port and the upstream port
+  (`01:00.0` here); the endpoint and downstream ports always report
+  Gen1 x1 on Arc cards.
+- A genuinely stuck link would also show 2.5 GT/s x1 at the upstream port.
+  That has not been observed on this machine.
+
+Sources: [kernel patch](https://lore.kernel.org/all/20250918-xe-pci-rebar-2-v1-1-6c094702a074@intel.com/),
+[Intel support article 000094587](https://www.intel.com/content/www/us/en/support/articles/000094587/graphics.html).
+
 ## Verification and recurrence
 
 Check `/proc/cmdline`, available cpuidle states, PCIe power state, and the kernel
