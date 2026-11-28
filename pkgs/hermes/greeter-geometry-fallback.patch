@@ -1,6 +1,6 @@
 --- a/src/platform/linux/virtual_display.cpp	2026-11-28 22:27:28.633031444 +0800
-+++ b/src/platform/linux/virtual_display.cpp	2026-11-28 22:27:38.621129211 +0800
-@@ -8299,6 +8299,50 @@
++++ b/src/platform/linux/virtual_display.cpp	2026-11-29 03:06:53.131417764 +0800
+@@ -8299,6 +8299,59 @@
      return render_fd;
    }
  
@@ -8,6 +8,15 @@
 +                             int &environment_width, int &environment_height) {
 +    std::ifstream file {"/run/hermes/greeter-geometry"};
 +    if (!file) {
++      return false;
++    }
++    std::error_code ec;
++    const auto modified = std::filesystem::last_write_time("/run/hermes/greeter-geometry", ec);
++    if (ec) {
++      return false;
++    }
++    const auto now = std::filesystem::file_time_type::clock::now();
++    if (now - modified > std::chrono::seconds(3)) {
 +      return false;
 +    }
 +    bool valid = false;
@@ -51,7 +60,7 @@
    bool getHermesKmsDisplayGeometry(const std::string &display_name,
                                     int &offset_x, int &offset_y,
                                     int &environment_width, int &environment_height) {
-@@ -8357,17 +8401,26 @@
+@@ -8357,17 +8410,26 @@
        if (!wayland_display.empty() && wayland_display.front() != '/' && !runtime_dir.empty()) {
          wayland_display = runtime_dir + "/" + wayland_display;
        }
