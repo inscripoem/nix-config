@@ -43,6 +43,7 @@ in
   imports = [
     ./theme-sync.nix
     ./tray-heal.nix
+    ./focus-virtual-output.nix
   ];
 
   programs.niri = {
