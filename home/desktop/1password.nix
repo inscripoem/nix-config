@@ -59,14 +59,14 @@
   # MimeType / Categories flows through automatically on the next `nhs`
   # -- our diff against upstream stays surgical (one flag, one line).
   #
-  # `--ozone-platform=x11` keeps 1Password on XWayland. The Hermes-KMS
-  # virtual output is created and removed per client session; Chromium's
-  # Wayland backend treats an output global disappearing under it as
-  # fatal (`wl_output ... is unavailable` -> SIGTRAP) and a running
-  # 1Password ends up stuck on its Crash Reporter singleton, which looks
-  # like "the launcher does nothing". XWayland never sees those globals.
-  # Root cause and the stable-output alternative: docs/remote-desktop.md
-  # section 3.
+  # `--ozone-platform=wayland` uses 1Password's native Wayland backend. The
+  # earlier XWayland flag was a conservative workaround for a 1Password
+  # SIGTRAP observed when the Hermes output changed (2026-11-28); the
+  # retained minidump shows a GLib main-context callback with no Wayland
+  # frame, and Chromium/Electron tests did not reproduce a generic hotplug
+  # crash. Wayland since 2026-11-28; no crash at login or stream start/end
+  # on the 1080p profile. Rollback is the x11 flag plus `nhs`. Evidence:
+  # docs/remote-desktop.md section 3.
   xdg.configFile = {
     "systemd/user/gcr-ssh-agent.socket".text = "";
     "systemd/user/gcr-ssh-agent.service".text = "";
@@ -86,7 +86,7 @@
       substitutions = [
         "--replace-fail"
         "Exec=1password"
-        "Exec=1password --silent --ozone-platform=x11"
+        "Exec=1password --silent --ozone-platform=wayland"
       ];
     };
   };
