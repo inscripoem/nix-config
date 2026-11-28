@@ -1,0 +1,162 @@
+--- a/src/platform/linux/wayland.h
++++ b/src/platform/linux/wayland.h
+@@ -369,6 +369,14 @@
+   bool output_management_supported();
+ 
+   /**
++   * Logical position of @p output_name within the desktop and the desktop's
++   * logical envelope, read from the compositor's wlr-output-management state.
++   * Absolute input mapping needs this on wlroots compositors (niri, sway, ...),
++   * which expose neither kscreen nor Mutter's display configuration.
++   */
++  bool output_geometry(const std::string &wayland_display, const std::string &output_name, int &offset_x, int &offset_y, int &environment_width, int &environment_height);
++
++  /**
+    * @brief Whether GBM can actually allocate a buffer on this render node.
+    *
+    * Opening a render node proves nothing about whether buffers can come from
+@@ -476,6 +484,10 @@
+     return false;
+   }
+ 
++  inline bool output_geometry(const std::string &, const std::string &, int &, int &, int &, int &) {
++    return false;
++  }
++
+   struct session_protocols_t {
+     bool connected;
+     bool output_management;
+--- a/src/platform/linux/wayland.cpp
++++ b/src/platform/linux/wayland.cpp
+@@ -255,8 +255,8 @@
+         }
+       }
+ 
+-      bool init() {
+-        if (display.init()) {
++      bool init(const std::string &display_name = {}) {
++        if (display.init(display_name.empty() ? nullptr : display_name.c_str())) {
+           return false;
+         }
+ 
+@@ -1820,6 +1820,58 @@
+     return false;
+   }
+ 
++  bool output_geometry(const std::string &wayland_display, const std::string &output_name, int &offset_x, int &offset_y, int &environment_width, int &environment_height) {
++    output_control_t control;
++    if (!control.init(wayland_display) || !control.collect()) {
++      return false;
++    }
++
++    auto *selected = control.find_head(output_name);
++    if (!selected || !selected->enabled || !selected->current_mode) {
++      return false;
++    }
++
++    int min_x = selected->x;
++    int min_y = selected->y;
++    int max_x = selected->x;
++    int max_y = selected->y;
++    for (const auto &head : control.heads) {
++      if (!head->enabled || !head->current_mode) {
++        continue;
++      }
++      int logical_width = 0;
++      int logical_height = 0;
++      logical_size(
++        head->current_mode->width,
++        head->current_mode->height,
++        head->transform,
++        head->scale,
++        logical_width,
++        logical_height
++      );
++      min_x = std::min(min_x, head->x);
++      min_y = std::min(min_y, head->y);
++      max_x = std::max(max_x, head->x + logical_width);
++      max_y = std::max(max_y, head->y + logical_height);
++    }
++
++    const int width = max_x - min_x;
++    const int height = max_y - min_y;
++    if (width <= 0 || height <= 0) {
++      return false;
++    }
++
++    // display_t's offset/envelope are capture pixels; the compositor reports
++    // the layout in logical units. Scale by the streamed head's scale, the
++    // same conversion Mutter's geometry does in its logical layout mode.
++    const double scale = selected->scale > 0 ? wl_fixed_to_double(selected->scale) : 1.0;
++    offset_x = (int) std::lround((selected->x - min_x) * scale);
++    offset_y = (int) std::lround((selected->y - min_y) * scale);
++    environment_width = (int) std::lround(width * scale);
++    environment_height = (int) std::lround(height * scale);
++    return true;
++  }
++
+   bool restore_virtual_output_layout() {
+     if (!saved_output_layout_available) {
+       return true;
+--- a/src/platform/linux/virtual_display.cpp
++++ b/src/platform/linux/virtual_display.cpp
+@@ -8302,10 +8302,10 @@
+   bool getHermesKmsDisplayGeometry(const std::string &display_name,
+                                    int &offset_x, int &offset_y,
+                                    int &environment_width, int &environment_height) {
+-    // Each compositor answers this through its own output management, and there
+-    // is no generic one: KWin through kscreen-doctor, GNOME through
+-    // org.gnome.Mutter.DisplayConfig. Both guards already check which session
+-    // this is, so the order between them does not matter.
++    // Each compositor answers this through its own output management: KWin
++    // through kscreen-doctor, GNOME through org.gnome.Mutter.DisplayConfig,
++    // and wlroots compositors through wlr-output-management. Each guard checks
++    // which session this is, so the order between them does not matter.
+     if (kscreen::available()) {
+       return kscreen::geometry(
+         display_name,
+@@ -8330,6 +8330,44 @@
+       );
+     }
+ 
++#ifdef SUNSHINE_BUILD_WAYLAND
++    // wlroots compositors (niri, sway, ...) expose the layout through
++    // wlr-output-management; there is no kscreen or Mutter equivalent. A
++    // Hermes started before login has no WAYLAND_DISPLAY of its own, so ask
++    // the user manager for the display session that has since started.
++    const auto connector = virtual_display_connector_name(display_name);
++    if (!connector.empty()) {
++      std::string wayland_display;
++      std::string runtime_dir;
++      if (const auto environment = userManagerEnvironment()) {
++        for (const auto &assignment : *environment) {
++          const auto equals = assignment.find('=');
++          if (equals == std::string::npos) {
++            continue;
++          }
++          const auto name = assignment.substr(0, equals);
++          const auto value = assignment.substr(equals + 1);
++          if (name == "WAYLAND_DISPLAY") {
++            wayland_display = value;
++          } else if (name == "XDG_RUNTIME_DIR") {
++            runtime_dir = value;
++          }
++        }
++      }
++      if (!wayland_display.empty() && wayland_display.front() != '/' && !runtime_dir.empty()) {
++        wayland_display = runtime_dir + "/" + wayland_display;
++      }
++      return wl::output_geometry(
++        wayland_display,
++        connector,
++        offset_x,
++        offset_y,
++        environment_width,
++        environment_height
++      );
++    }
++#endif
++
+     return false;
+   }
+ 

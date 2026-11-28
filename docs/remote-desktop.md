@@ -68,14 +68,16 @@ pairing identity and web-UI credentials. Expect a short disconnect during
 handoff; reconnect behavior depends on the client. A polkit rule allows
 members of `users` to manage the specific system service.
 
-### With auto-login (briefcase, since 2026-11-17)
+### Auto-login (disabled since 5a0ea52)
 
-`services.displayManager.autoLogin` is enabled, so greetd writes the
-`niri.desktop` `Exec=` into `settings.initial_session` and never starts the
-greeter. Steps 1, 3 and 4 above do not apply: there is no greeter session,
-`hermes-greeter` is not defined (`lib.mkIf` on the same option), and the
-user-level `hermes` service is the only stream host. Clients connect
-straight to the logged-in desktop.
+`services.displayManager.autoLogin` was enabled from 2026-11-17 until
+5a0ea52, when it was turned off so greetd's PAM stack receives the login
+password and unlocks the keyring (see
+`modules/nixos/desktop/display-managers.nix`). With auto-login on, greetd
+writes the `niri.desktop` `Exec=` into `settings.initial_session` and never
+starts the greeter: steps 1, 3 and 4 above do not apply, `hermes-greeter` is
+not defined (`lib.mkIf` on the same option), and the user-level `hermes`
+service is the only stream host.
 
 The trade-off is the login keyring: greetd's PAM stack runs without an
 authtok, so gnome-keyring starts locked and the first libsecret consumer
@@ -94,11 +96,36 @@ DRM/capture restart storm — the unit stays failed until the handoff
 explicitly starts it again.
 
 `virtual_display_backend = none` streams the session's own output.
-Upstream's `--prelogin` pre-login streaming is KDE+SDDM-tested; the
-handoff above stays until it is proven for greetd+niri (the subcommand
-itself exists in 0.7.0).
 
-## 3. Virtual display (hermes-kms) — packaged, not usable under niri yet
+Upstream's `--prelogin` pre-login streaming is available behind
+`modules.capabilities.hermes.prelogin`: the user unit binds
+`default.target` (linger) instead of the graphical session and the
+greeter/user handoff is not defined, so one client connection carries from
+the login screen into the desktop. The boot service reaches the Hermes-KMS
+render node through the capability's udev rule (`GROUP="render"`), so the
+upstream session-pool broker is not needed on this host. Virtual gamepads
+need `/dev/uhid` as well: the capability loads `uhid` at boot and gives the
+static node `GROUP="uinput"` (the stream user is a member), because a
+prelogin process has no seat uaccess ACL and the unloaded module otherwise
+leaves the node root-only. Tested here on
+greetd + dms-greeter (niri): the login screen streams and the connection
+carries through login; the greeter renders at its own niri scale (1 on the
+4K virtual output), and the user session's DMS scale applies afterwards.
+A Hermes started before the session has no `WAYLAND_DISPLAY`; after the
+last client disconnects, the session watcher re-execs it into the user
+manager's environment (upstream's design). Until that happens Hermes' own
+app list and clipboard are unavailable, and the absolute-input geometry is
+refreshed from the session once its display becomes visible. Rollback:
+`prelogin = false`, then `nhs switch`.
+
+The streaming CLI is installed as `hermes-stream`, not `hermes`: the Nous
+Research AI agent in the user profile installs a binary of the same name
+and looks itself up with `which("hermes")`, so it keeps the bare name.
+Upstream's readiness text ("Run `hermes --prelogin enable`") refers to the
+FHS name; here the command is `hermes-stream --prelogin status`, and the
+NixOS option replaces what `enable` would set up.
+
+## 3. Virtual display (hermes-kms) — a second 4K monitor under niri
 
 The out-of-tree DRM/KMS virtual-display driver is packaged
 ([pkgs/hermes-kms](../pkgs/hermes-kms/default.nix), v0.4.1, builds against
@@ -137,6 +164,44 @@ radeonsi does not; the hermes-kms driver ships a dedicated test,
 `hermes-imported-scanout-test`, for this exact flow), documented here for
 anyone on AMD hardware: keep `virtualDisplay.enable` off there, and an
 Intel render GPU unlocks the whole feature.
+
+### Electron/Chromium and the virtual-output hotplug (known issue)
+
+Hermes creates and removes the Hermes-KMS virtual output per client
+session. Each change is a DRM hotplug, and Chromium's Ozone/Wayland
+backend treats an output global that disappears under a running app as
+fatal (`wl_output ... is unavailable` → SIGTRAP). A running Electron app
+(1Password, 2026-11-28) can be left on its Crash Reporter singleton;
+because that dialog opens on another output, the symptom reads as "the
+launcher does nothing". Mitigation in this tree: the 1Password autostart
+passes `--ozone-platform=x11` (XWayland), and 1Password should be quit
+before logging out while the display topology is changing. The root fix
+— not implemented — is a stable connector: load hermes-kms with
+`initial_enabled=1` and keep `output "Virtual-1" { off }` in niri, so the
+wl_output global exists from boot and the output is only lit while a
+client streams; hermes must then not claim or disconnect it per session.
+
+### Second-monitor model
+
+The virtual output is used as an ordinary second monitor, not a
+whole-desktop takeover: niri keeps the physical output enabled, the
+virtual output sits beside it, and the desktop configuration owns its
+mode, position and scale (a 4K surface at 2x gives the 1920x1080 logical
+desktop used here). The client streams that output. Window placement
+follows niri's focus; set "Focus at startup" for the virtual output so
+session autostart lands there, and use an
+`open-on-output "Virtual-1"` window rule for apps that must always appear
+on the remote screen. Existing windows can be moved once with
+`niri msg action move-workspace-to-monitor Virtual-1`.
+
+`capture = "wlr"` in hermes.conf is the fallback for streaming an output
+the session already has; a virtual output is matched by name and always
+captured through KMS (zero-copy DMA-BUF on the A380, encoded by VAAPI).
+The absolute-input geometry is read through wlr-output-management (kscreen
+and Mutter were the only supported backends) and refreshed every two
+seconds while streaming, so a scale or position change — or the user
+session appearing after Hermes started — republishes the touch port
+instead of leaving the pointer on stale coordinates.
 
 ## 4. Clipboard sync
 
@@ -226,6 +291,16 @@ greeter wrapper exits 1 (no Wayland socket), `hermes-greeter` stays
 *failed* by design (`RestartPreventExitStatus = 1`) until the handoff
 starts it.
 
+**Tray "Open Hermes" does nothing**: the tray menu item and the PIN pairing
+notification run `xdg-open` (`misc.cpp`), so the unit's restricted PATH must
+carry `pkgs.xdg-utils`. The user unit appends it; the greeter unit does not
+(root, no session bus, no tray). If a click still does nothing, check
+`journalctl --user -u hermes`: no `Opening UI from system tray` means the
+tray event never reached Hermes; the event followed by
+`Couldn't open url [https://localhost:47990]: ... No such file or directory`
+means the running process still lacks xdg-open in its PATH (restart the unit
+after switching).
+
 **Port conflict at the greeter handoff** (observed 2026-11-26 19:19): the
 user service can start while 47984/47989 are still held. Hermes treats the
 bind failure as fatal — `Couldn't start http server on ports [47989,
@@ -239,8 +314,21 @@ greeter had been deactivated). The user unit's `ExecStartPre` therefore
 waits up to 30 s for 47984/47989/47990/48010 to stop listening, then
 starts Hermes; if a holder remains, it prints the listener list and fails
 the unit instead of leaving a half-dead process. Manual recovery is
-`systemctl --user restart hermes`; the watchdog also recovers this shape
-once the process is torn down.
+`systemctl --user restart hermes`; `Restart=always` also recovers this
+shape once the process is torn down, and the watchdog covers the
+still-alive wedge below.
+
+**Port conflict after the prelogin session re-exec** (observed 2026-11-28
+14:23): the session watcher's `execve` into the user manager's environment
+can reach the HTTP bind before the old image's listening sockets are
+released. The new image logs the same `Address already in use` fatal, but
+this path exits 0; the user unit's old `Restart=on-failure` then left it
+inactive and the host unreachable until a manual start. The user unit now
+uses `Restart=always`: the fresh process binds once the inherited sockets
+are gone, about five seconds later. The underlying cause — listening
+descriptors surviving the exec because they are not `CLOEXEC` — is still
+open; a source-level fix would close or mark them `CLOEXEC` in the restart
+path.
 
 **HTTPS accept-loop wedge** (observed 2026-11-17 21:59–22:18): the 47984
 listener stays bound but stops accepting, so TLS handshakes get no

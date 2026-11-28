@@ -1,0 +1,209 @@
+--- a/src/platform/common.h
++++ b/src/platform/common.h
+@@ -557,6 +557,15 @@
+ 
+     int width, height;
+ 
++    /**
++     * Re-resolve the input geometry (absolute-pointer offset and desktop
++     * envelope) after the compositor layout may have changed. Returns true
++     * when the values changed and a new touch port should be published.
++     */
++    virtual bool refresh_input_geometry() {
++      return false;
++    }
++
+   protected:
+     // collect capture timing data (at loglevel debug)
+     logging::time_delta_periodic_logger sleep_overshoot_logger = {debug, "Frame capture sleep overshoot"};
+--- a/src/platform/linux/kmsgrab.cpp
++++ b/src/platform/linux/kmsgrab.cpp
+@@ -2149,7 +2149,8 @@
+       int &offset_x,
+       int &offset_y,
+       int &env_width,
+-      int &env_height
++      int &env_height,
++      bool quiet = false
+     ) {
+       offset_x = 0;
+       offset_y = 0;
+@@ -2174,9 +2175,11 @@
+             desktop_width,
+             desktop_height
+           )) {
+-        BOOST_LOG(warning) << "Could not resolve compositor geometry for ["sv << display_name
+-                           << "]; absolute input will use output-local coordinates, which are only "
+-                              "correct while the virtual display is the whole desktop."sv;
++        if (!quiet) {
++          BOOST_LOG(warning) << "Could not resolve compositor geometry for ["sv << display_name
++                             << "]; absolute input will use output-local coordinates, which are only "
++                                "correct while the virtual display is the whole desktop."sv;
++        }
+         return;
+       }
+ 
+@@ -2185,10 +2188,12 @@
+       // converts through a rounding step.
+       if (desktop_x < 0 || desktop_y < 0 || desktop_width <= 0 || desktop_height <= 0 ||
+           desktop_x >= desktop_width || desktop_y >= desktop_height) {
+-        BOOST_LOG(warning) << "Compositor reported an unusable desktop geometry for ["sv << display_name
+-                           << "]: "sv << width << 'x' << height << " at "sv << desktop_x << ',' << desktop_y
+-                           << " in "sv << desktop_width << 'x' << desktop_height
+-                           << "; keeping output-local coordinates."sv;
++        if (!quiet) {
++          BOOST_LOG(warning) << "Compositor reported an unusable desktop geometry for ["sv << display_name
++                             << "]: "sv << width << 'x' << height << " at "sv << desktop_x << ',' << desktop_y
++                             << " in "sv << desktop_width << 'x' << desktop_height
++                             << "; keeping output-local coordinates."sv;
++        }
+         return;
+       }
+ 
+@@ -2196,9 +2201,11 @@
+       offset_y = desktop_y;
+       env_width = desktop_width;
+       env_height = desktop_height;
+-      BOOST_LOG(info) << "Hermes-KMS input geometry for ["sv << display_name << "]: "
+-                      << offset_x << ',' << offset_y << " in "
+-                      << env_width << 'x' << env_height;
++      if (!quiet) {
++        BOOST_LOG(info) << "Hermes-KMS input geometry for ["sv << display_name << "]: "
++                        << offset_x << ',' << offset_y << " in "
++                        << env_width << 'x' << env_height;
++      }
+     }
+ 
+     bool wait_hermes_capture_size(int fd, int &width, int &height) {
+@@ -2243,6 +2250,7 @@
+       VDISPLAY::hermes_kms::color_t source_color;
+       bool probe_only {false};
+       uint32_t source_fourcc {};
++      std::string display_name_;
+ 
+       ~display_hermes_vram_t() override {
+         if (hermes_fd >= 0) {
+@@ -2253,6 +2261,7 @@
+ 
+       int init(const std::string &display_name, const ::video::config_t &config) {
+         probe_only = config.encoder_probe;
++        display_name_ = display_name;
+         BOOST_LOG(info) << "Hermes-KMS zero-copy capture path selected for ["sv << display_name << ']';
+ 
+         hermes_fd = VDISPLAY::hermesKmsOpenCapture(display_name);
+@@ -2313,6 +2322,28 @@
+         return 0;
+       }
+ 
++      bool refresh_input_geometry() override {
++        if (display_name_.empty()) {
++          return false;
++        }
++        int new_offset_x = 0;
++        int new_offset_y = 0;
++        int new_env_width = 0;
++        int new_env_height = 0;
++        resolve_hermes_input_geometry(display_name_, width, height, new_offset_x, new_offset_y, new_env_width, new_env_height, true);
++        if (new_offset_x == offset_x && new_offset_y == offset_y &&
++            new_env_width == env_width && new_env_height == env_height) {
++          return false;
++        }
++        offset_x = new_offset_x;
++        offset_y = new_offset_y;
++        env_width = new_env_width;
++        env_height = new_env_height;
++        BOOST_LOG(info) << "Hermes-KMS input geometry refreshed for ["sv << display_name_ << "]: "sv
++                        << offset_x << ',' << offset_y << " in "sv << env_width << 'x' << env_height;
++        return true;
++      }
++
+ #ifdef HAVE_PYROWAVE
+       std::unique_ptr<avcodec_encode_device_t> make_pyrowave_encode_device() override {
+         // The same real GPU the VAAPI path encodes on; the Hermes render node
+@@ -2557,6 +2588,7 @@
+       VDISPLAY::hermes_kms::color_t source_color;
+       bool probe_only {false};
+       uint32_t source_fourcc {};
++      std::string display_name_;
+ 
+       ~display_hermes_ram_t() override {
+         if (hermes_fd >= 0) {
+@@ -2567,6 +2599,7 @@
+ 
+       int init(const std::string &display_name, const ::video::config_t &config) {
+         probe_only = config.encoder_probe;
++        display_name_ = display_name;
+         BOOST_LOG(info) << "Hermes-KMS CPU-copy capture path selected for ["sv << display_name << ']';
+ 
+         hermes_fd = VDISPLAY::hermesKmsOpenCapture(display_name);
+@@ -2621,6 +2654,28 @@
+         return 0;
+       }
+ 
++      bool refresh_input_geometry() override {
++        if (display_name_.empty()) {
++          return false;
++        }
++        int new_offset_x = 0;
++        int new_offset_y = 0;
++        int new_env_width = 0;
++        int new_env_height = 0;
++        resolve_hermes_input_geometry(display_name_, width, height, new_offset_x, new_offset_y, new_env_width, new_env_height, true);
++        if (new_offset_x == offset_x && new_offset_y == offset_y &&
++            new_env_width == env_width && new_env_height == env_height) {
++          return false;
++        }
++        offset_x = new_offset_x;
++        offset_y = new_offset_y;
++        env_width = new_env_width;
++        env_height = new_env_height;
++        BOOST_LOG(info) << "Hermes-KMS input geometry refreshed for ["sv << display_name_ << "]: "sv
++                        << offset_x << ',' << offset_y << " in "sv << env_width << 'x' << env_height;
++        return true;
++      }
++
+       std::shared_ptr<img_t> alloc_img() override {
+         const auto row_pitch = static_cast<std::size_t>(width) * std::size_t {4};
+         const auto size = static_cast<std::size_t>(height) * row_pitch;
+--- a/src/video.cpp
++++ b/src/video.cpp
+@@ -2458,6 +2458,8 @@
+     return nullptr;
+   }
+ 
++  input::touch_port_t make_port(platf::display_t *display, const config_t &config);
++
+   void encode_run(
+     int &frame_nr,  // Store progress of the frame number
+     safe::mail_t mail,
+@@ -2509,6 +2511,9 @@
+     auto idr_events = mail->event<bool>(mail::idr);
+     auto invalidate_ref_frames_events = mail->event<std::pair<int64_t, int64_t>>(mail::invalidate_ref_frames);
+ 
++    auto touch_port_event = mail->event<input::touch_port_t>(mail::touch_port);
++    auto last_geometry_check = std::chrono::steady_clock::now();
++
+     {
+       // Load a dummy image into the AVFrame to ensure we have something to encode
+       // even if we timeout waiting on the first frame. This is a relatively large
+@@ -2553,6 +2558,20 @@
+         break;
+       }
+ 
++      // Absolute input is measured against the compositor's layout, which can
++      // change while the stream runs (a scale or position change, or the user
++      // manager publishing the session that this Hermes started before). Poll
++      // it and republish the touch port when it moved.
++      {
++        const auto now = std::chrono::steady_clock::now();
++        if (now - last_geometry_check >= std::chrono::seconds(2)) {
++          last_geometry_check = now;
++          if (disp->refresh_input_geometry()) {
++            touch_port_event->raise(make_port(disp.get(), config));
++          }
++        }
++      }
++
+       bool requested_idr_frame = false;
+ 
+       while (invalidate_ref_frames_events->peek()) {

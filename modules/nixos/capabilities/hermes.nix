@@ -27,11 +27,14 @@
 # What this module deliberately drops with Sunshine, and why:
 #   - The fake-output machinery (kernel EDID injection, connector pinning,
 #     stream-mode/desk-mode handover): retired when the WX 5100 profile
-#     switched to the physical monitor. Hermes-KMS could reintroduce
-#     per-client virtual displays later as a separate project.
-#   - `hermes --prelogin` (built-in pre-login streaming): nightly-only
-#     upstream and only ever exercised on KDE+SDDM; the greeter/user
-#     handoff below stays until it is proven for greetd+niri.
+#     switched to the physical monitor. Its successor is the Hermes-KMS
+#     virtual output, run as a second monitor rather than a whole-desktop
+#     takeover (docs/remote-desktop.md §3).
+#   - `hermes-stream --prelogin` (built-in pre-login streaming): experimental
+#     upstream (KDE+SDDM only). Available behind the `prelogin` option
+#     below, which binds the unit to default.target and drops the
+#     greeter/user handoff. The virtual display before login also needs
+#     the hermes-kms session pool/broker, not packaged here yet.
 #   - KWIN_USE_OVERLAYS: was a kmsgrab/KWin workaround, irrelevant to
 #     niri's wlr capture path.
 #
@@ -44,10 +47,15 @@
 #     2. hermes (user) — starts with graphical-session.target on login.
 #        ExecStartPre stops hermes-greeter; ExecStopPost restarts it on
 #        logout so the greeter is streamable for the next remote login.
-#   Auto-login is enabled on this host (2026-11-17): greetd runs the user
-#   session directly, `hermes-greeter` is not defined, and the login
-#   keyring stays locked until a libsecret client triggers the
-#   gcr-prompter dialog (see modules/nixos/desktop/display-managers.nix).
+#   With `prelogin` on, the handoff is gone: the user service binds
+#   default.target (linger runs the user manager from boot) and streams
+#   the greeter's virtual display, so one client connection carries from
+#   the login screen into the desktop. The greeter service and its polkit
+#   rule are defined only in dual-service mode.
+#   Auto-login is disabled on this host (5a0ea52): greetd runs the
+#   greeter and PAM unlocks the login keyring. With it on, greetd runs
+#   the user session directly and `hermes-greeter` is not defined (see
+#   modules/nixos/desktop/display-managers.nix).
 #   Both services point HOME at the user's home so the pairing
 #   certificate and web-UI credentials are shared:
 #   same UUID + certificate means clients see a single host regardless of
@@ -83,6 +91,20 @@ let
   hermes = pkgs.hermes;
   greeterMode = !cfg.prelogin;
 
+  # The streaming host and the Nous Research AI agent both install a binary
+  # named `hermes`; the agent is in the user profile, which precedes the
+  # system profile on PATH, so a bare `hermes` resolves to the agent. The
+  # agent cannot be renamed (it looks itself up with which("hermes")), and
+  # every unit/wrapper here uses ${hermes}/bin/hermes absolutely, so expose
+  # the streaming CLI under a distinct name instead.
+  hermesStream = pkgs.runCommand "hermes-stream" {
+    meta.mainProgram = "hermes-stream";
+    meta.description = "CLI for the Hermes streaming host (alias of hermes 0.7.0)";
+  } ''
+    mkdir -p $out/bin
+    ln -s ${hermes}/bin/hermes $out/bin/hermes-stream
+  '';
+
   # Out-of-tree virtual-display kernel module, built against THIS host's
   # kernel package set (kernelModuleMakeFlags carries the matching
   # KBUILD_OUTPUT and toolchain flags and lives on the linuxPackages set,
@@ -114,6 +136,10 @@ let
   # capability is independent of those backends. Sunlight-era `vk_tune`
   # is gone: Hermes does not recognize the key.
   hermesSettings = {
+    # The virtual output is matched by name and captured through KMS
+    # (zero-copy) regardless of this setting. `wlr` is the fallback for
+    # streaming an output the session already has: the greeter's physical
+    # monitor, or a client that did not ask for a virtual display.
     capture = "wlr";
     # `hermes_kms` streams a virtual connector created by the out-of-tree
     # driver (per-client resolution, physical layout untouched); `none`
@@ -349,8 +375,34 @@ in
     # package's udev rules (60-hermes.rules) grant the active-seat user
     # access and tag libvirtualhid-created HID parents.
     hardware.uinput.enable = true;
+    # /dev/uhid is a kmod static node (0600 root:root) and uhid is not loaded
+    # at boot; the packaged rule's GROUP/TAG never applies because the device
+    # is unregistered. A prelogin Hermes then gets EACCES before the module
+    # can autoload, disabling every gamepad backend. Load uhid early and give
+    # the node the uinput group — the stream user is already a member
+    # (modules/nixos/base/users.nix). This rule lands after 60-hermes.rules
+    # and overrides its GROUP=input.
+    boot.kernelModules = [ "uhid" ] ++ lib.optionals cfg.virtualDisplay.enable [ "hermes_kms" ];
     services.udev.packages =
       [ hermes ] ++ lib.optionals cfg.virtualDisplay.enable [ hermesKms ];
+
+    # Prelogin access: the boot-time user service must open the Hermes-KMS
+    # render node before anyone is on the seat. The packaged rule leaves it
+    # root:root and relies on logind's uaccess ACL for the seat user, which at
+    # boot is the greeter; the stream user then cannot open the device and
+    # virtual-display requests fail with 503. The render group already has GPU
+    # access; 0640 keeps O_RDWR GPU probes off this capture-only node, and the
+    # helper's read-only uaccess ACL for the greeter is preserved.
+    # The uhid line must land after 60-hermes.rules to replace its
+    # GROUP=input for the prelogin stream user; it applies regardless of the
+    # virtual display.
+    services.udev.extraRules = ''
+      KERNEL=="uhid", GROUP="uinput", MODE="0660"
+    ''
+    + lib.optionalString cfg.virtualDisplay.enable ''
+      ACTION=="add|change", SUBSYSTEM=="drm", KERNEL=="renderD[0-9]*", DEVPATH=="*/platform/hermes-kms*/drm/renderD*", ATTRS{hermes_kms_role}=="host", ATTRS{hermes_kms_access_uid}=="", GROUP="render"
+      ACTION=="add|change", SUBSYSTEM=="drm", KERNEL=="renderD[0-9]*", DEVPATH=="*/platform/hermes-kms/drm/renderD*", ATTRS{hermes_kms_role}=="general", ATTRS{hermes_kms_access_uid}=="", GROUP="render"
+    '';
 
     # hermes-kms virtual display: static card at boot with the connector
     # disconnected (`initial_enabled=0` — an unowned connected connector
@@ -358,13 +410,14 @@ in
     # render-node udev rules from the driver package. niri adopts the
     # connector as a normal monitor hotplug when a stream owns it.
     boot.extraModulePackages = lib.mkIf cfg.virtualDisplay.enable [ hermesKms ];
-    boot.kernelModules = lib.mkIf cfg.virtualDisplay.enable [ "hermes_kms" ];
     boot.extraModprobeConfig = lib.mkIf cfg.virtualDisplay.enable ''
       options hermes_kms initial_enabled=0 outputs=1
     '';
 
     environment.systemPackages = [
-      hermes
+      # `hermes` is deliberately not installed here: the AI agent owns that
+      # name on PATH (see hermesStream above).
+      hermesStream
       # Text clipboard sync — hermes shells out to wl-copy / wl-paste and
       # looks them up on PATH. The system-wide install serves interactive
       # use; the service units cannot see it, so both unit paths append
@@ -475,15 +528,19 @@ in
     # from the user service's ExecStartPre/ExecStopPost without a
     # password prompt. Without this, the handoff fails because a
     # non-privileged user cannot manage a system-level systemd unit.
-    security.polkit.extraConfig = ''
-      polkit.addRule(function(action, subject) {
-        if (action.id == "org.freedesktop.systemd1.manage-units" &&
-            action.lookup("unit") == "hermes-greeter.service" &&
-            subject.isInGroup("users")) {
-          return polkit.Result.YES;
-        }
-      });
-    '';
+    # Dual-service mode only: prelogin defines no greeter unit, so the
+    # rule would reference a unit that does not exist.
+    security.polkit.extraConfig =
+      lib.mkIf
+        (!config.services.displayManager.autoLogin.enable && !cfg.prelogin) ''
+        polkit.addRule(function(action, subject) {
+          if (action.id == "org.freedesktop.systemd1.manage-units" &&
+              action.lookup("unit") == "hermes-greeter.service" &&
+              subject.isInGroup("users")) {
+            return polkit.Result.YES;
+          }
+        });
+      '';
 
     # User service: streams the logged-in niri session over the direct
     # wlr-screencopy socket (no XDG Portal approval prompt). Handoff with
@@ -506,20 +563,23 @@ in
       startLimitIntervalSec = 500;
       startLimitBurst = 5;
 
-      # Clipboard helpers are PATH lookups; the unit's generated PATH is
-      # NixOS' restricted default, so append the helpers here (see the
-      # header).
+      # PATH lookups by the service: the clipboard helpers (wl-copy/wl-paste,
+      # xclip) and xdg-open, which the tray's "Open Hermes" item and the PIN
+      # pairing notification launch. The unit's generated PATH is NixOS'
+      # restricted default, so append them here (see the header). The greeter
+      # unit does not need xdg-open: it runs as root and has no tray on the
+      # user's session bus.
       path = lib.mkAfter [
         pkgs.wl-clipboard
         pkgs.xclip
+        pkgs.xdg-utils
       ];
 
-      # Both hermes-kms capture paths currently die on the re-exported
-      # linear scanout buffer under niri (zero-copy: radeonsi EGL import
-      # fails EGL_BAD_ALLOC 0x3003; CPU-copy: mmap EPERM — see
-      # docs/remote-desktop.md section 3). Once the driver-side mmap/export
-      # handling is fixed, upstream's HERMES_KMS_FORCE_CPU_COPY=1 is the
-      # escape hatch to exercise the CPU-copy path.
+      # The Hermes-KMS capture path is zero-copy on the A380 (iris dmabuf
+      # import + VAAPI/iHD): the virtual output is captured through KMS as
+      # DMA-BUF and encoded on the i915 render node, with no CPU copy.
+      # HERMES_KMS_FORCE_CPU_COPY=1 remains upstream's escape hatch if a
+      # driver regression breaks the import.
 
       serviceConfig = {
         ExecStart = "${hermes}/bin/hermes ${hermesConfigFile}";
@@ -532,7 +592,14 @@ in
           (!config.services.displayManager.autoLogin.enable && !cfg.prelogin) [
           "${pkgs.systemd}/bin/systemctl start hermes-greeter.service"
         ];
-        Restart = "on-failure";
+        # A prelogin session re-exec can fail to rebind the HTTP ports while
+        # the old image's listening sockets are still being torn down. Hermes
+        # treats that as fatal but exits 0, so `on-failure` left the unit
+        # inactive and the host unreachable (2026-11-28 14:23; see
+        # docs/remote-desktop.md section 7). Always restart; the fresh
+        # process binds once the old sockets are gone. The unit's
+        # startLimitIntervalSec/startLimitBurst bound a real port holder.
+        Restart = "always";
         # Hermes aborts itself 10 s after SIGTERM when a client session is
         # still attached ("Fatal: 10 seconds passed ... Forcing shutdown",
         # SIGTRAP, observed 2026-11-12 02:53 during an `nhs` restart). The

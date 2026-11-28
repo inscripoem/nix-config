@@ -109,6 +109,26 @@ let
   src = applyPatches {
     src = gitSrc;
     name = "hermes-${version}-source";
+    # The virtual-display layout apply must retry after the driver's mode
+    # change invalidates the compositor's configuration serial (see
+    # vdisplay-retry.patch).
+    patches = [
+      ./vdisplay-retry.patch
+      # Applying the virtual-output layout forced scale 1, discarding a HiDPI
+      # compositor scale (e.g. 2x) that the desktop had set. Keep the head's
+      # scale; only the mode and position are decided here.
+      ./virtual-scale-preserve.patch
+      # Absolute-input geometry on wlroots compositors: the resolver only knew
+      # kscreen (KWin) and Mutter (GNOME), so on niri the pointer fell back to
+      # output-local coordinates whenever the virtual output was not the whole
+      # desktop. Read the layout through wlr-output-management.
+      ./niri-input-geometry.patch
+      # The geometry is resolved once at capture start. Poll it while the
+      # stream runs so a compositor layout change (a scale or position change,
+      # or the user session appearing after this Hermes started) republishes
+      # the touch port instead of leaving the pointer on stale coordinates.
+      ./geometry-refresh.patch
+    ];
     postPatch = ''
       install -Dm644 ${./package-lock.json} package-lock.json
     '';

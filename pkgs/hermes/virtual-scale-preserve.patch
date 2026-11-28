@@ -1,0 +1,13 @@
+--- a/src/platform/linux/wayland.cpp
++++ b/src/platform/linux/wayland.cpp
+@@ -491,7 +491,9 @@
+           x = exclusive ? 0 : right_edge;
+           y = 0;
+           transform = WL_OUTPUT_TRANSFORM_NORMAL;
+-          scale = wl_fixed_from_int(1);
++          // Keep the compositor's scale (for example a 2x HiDPI desktop)
++          // instead of resetting it to 1; only the mode and position are ours.
++          scale = head->scale;
+         } else if (exclusive) {
+           enable = false;
+         }

@@ -58,15 +58,22 @@ let
         };
         modules.capabilities.hermes = {
           enable = true;
+          # prelogin: hermes starts at boot with the user manager (linger)
+          # and streams the greetd login screen through the hermes-kms
+          # virtual display, carrying the client connection into the
+          # desktop. Replaces the greeter/user dual-service handoff, which
+          # drops the stream for 5-8 s at login. Experimental upstream:
+          # only KDE+SDDM has been run; greetd+dms-greeter(niri) is
+          # untested, and the virtual display before login needs the
+          # hermes-kms session pool/broker, which pkgs/hermes-kms does not
+          # package yet. Rollback: prelogin = false, nhs switch.
+          prelogin = true;
           # hermes-kms virtual display: per-client resolution via the
-          # out-of-tree DRM/KMS module. Currently OFF: the compositor side
-          # works (niri-hermes-fallback.patch degrades the card to
-          # display-only, output creation and scanout verified), but both
-          # hermes-kms capture paths die on the re-exported linear scanout
-          # buffer (radeonsi EGL import EGL_BAD_ALLOC; CPU-copy mmap EPERM)
-          # — sessions requesting a virtual display fail 503 instead of
-          # falling back. See docs/remote-desktop.md section 3. Re-enable
-          # once hermes-kms fixes the imported-object export/mmap handling.
+          # out-of-tree DRM/KMS module. ON since the A380 swap
+          # (2026-11-27): iris advertises Linear among its dmabuf render
+          # formats and Intel VAAPI imports the linear scanout buffer, so
+          # the zero-copy path works end to end (radeonsi did not). See
+          # docs/remote-desktop.md section 3.
           virtualDisplay.enable = true;
           # Dux Greeter runs niri as dms-greeter. Use that session's direct
           # wlr-screencopy socket because root KMS capture hits
@@ -102,12 +109,12 @@ let
         #   attribute/temperature polling alive via NVMe admin passthrough
         #   — the same command path as the 4/4 night-death self-tests.
         # - btrfs autoScrub: same NVMe stress class (308 GiB in ~3 min).
-        # - hermes-watchdog user timer: 2-min-cadence device-teardown
-        #   churn whenever hermes half-wedges.
+        # The hermes-watchdog timer is no longer cut: restored 2026-11-28 so
+        # the prelogin host recovers a still-alive TLS wedge on its own; its
+        # 2-min device-teardown churn is accepted back into the experiment.
         programs.nh.clean.enable = nixpkgs.lib.mkForce false;
         services.smartd.enable = nixpkgs.lib.mkForce false;
         services.btrfs.autoScrub.enable = nixpkgs.lib.mkForce false;
-        systemd.user.timers.hermes-watchdog.enable = nixpkgs.lib.mkForce false;
         # NCT6798 fan duty + ENE 6K7750 ARGB (Maxsun B760M D4 hardware).
         modules.capabilities.fan-argb.enable = true;
         # Linger: greetd auto-login is off (2026-11-25, keyring-safe PAM

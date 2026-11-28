@@ -1,0 +1,54 @@
+--- a/src/platform/linux/wayland.cpp
++++ b/src/platform/linux/wayland.cpp
+@@ -1757,6 +1757,7 @@
+   }
+ 
+   bool configure_virtual_output(const std::string &output_name, int width, int height, int refresh_rate, bool exclusive) {
++    bool head_seen = false;
+     for (int attempt = 0; attempt < 5; ++attempt) {
+       output_control_t control;
+       if (!control.init()) {
+@@ -1784,6 +1785,7 @@
+         std::this_thread::sleep_for(100ms);
+         continue;
+       }
++      head_seen = true;
+ 
+       std::map<std::string, saved_output_t> previous_layout;
+       if (exclusive) {
+@@ -1806,17 +1808,27 @@
+       }
+ 
+       const bool applied = apply_configuration(control, *virtual_head, width, height, refresh_rate, exclusive, false);
+-      if (applied && exclusive) {
+-        saved_output_layout = std::move(previous_layout);
+-        saved_output_layout_available = true;
+-      }
+-      if (!applied) {
+-        BOOST_LOG(warning) << "Wayland compositor rejected the virtual output layout for "sv << output_name;
++      if (applied) {
++        if (exclusive) {
++          saved_output_layout = std::move(previous_layout);
++          saved_output_layout_available = true;
++        }
++        return true;
+       }
+-      return applied;
++
++      // The driver's own mode change bumps the compositor's output serial, so
++      // a configuration built from the serial collected above can be cancelled
++      // as outdated before it is applied (niri: "request from an outdated
++      // configuration"). Rebuild it from a fresh collect and try again instead
++      // of falling back to the active mode on the first race.
++      std::this_thread::sleep_for(100ms);
+     }
+ 
+-    BOOST_LOG(warning) << "Virtual connector "sv << output_name << " did not appear in the Wayland output layout."sv;
++    if (head_seen) {
++      BOOST_LOG(warning) << "Wayland compositor rejected the virtual output layout for "sv << output_name;
++    } else {
++      BOOST_LOG(warning) << "Virtual connector "sv << output_name << " did not appear in the Wayland output layout."sv;
++    }
+     return false;
+   }
+ 
