@@ -58,6 +58,15 @@
   # to append `--silent`. This way any upstream change to Name / Icon /
   # MimeType / Categories flows through automatically on the next `nhs`
   # -- our diff against upstream stays surgical (one flag, one line).
+  #
+  # `--ozone-platform=x11` keeps 1Password on XWayland. The Hermes-KMS
+  # virtual output is created and removed per client session; Chromium's
+  # Wayland backend treats an output global disappearing under it as
+  # fatal (`wl_output ... is unavailable` -> SIGTRAP) and a running
+  # 1Password ends up stuck on its Crash Reporter singleton, which looks
+  # like "the launcher does nothing". XWayland never sees those globals.
+  # Root cause and the stable-output alternative: docs/remote-desktop.md
+  # section 3.
   xdg.configFile = {
     "systemd/user/gcr-ssh-agent.socket".text = "";
     "systemd/user/gcr-ssh-agent.service".text = "";
@@ -77,7 +86,7 @@
       substitutions = [
         "--replace-fail"
         "Exec=1password"
-        "Exec=1password --silent"
+        "Exec=1password --silent --ozone-platform=x11"
       ];
     };
   };
