@@ -23,8 +23,8 @@ let
         "ts\tuptime_s\tload1\tc1_us\tc2_us\tc3_us\tcpu_temp_mc\t"
         "gpu_cur_mhz\tgpu_act_mhz\trc6_ms\tthrottle\tgpu_energy_uj\t"
         "gpu_temp_mc\tgpu_fan_rpm\tnvme0_temp_mc\tnvme1_temp_mc\t"
-        "nvme1_writes\tnvme1_write_sectors\tnvme1_in_flight\t"
-        "nvme1_discard_ops\tnvme1_discard_sectors\t"
+        "root_disk\troot_disk_writes\troot_disk_write_sectors\t"
+        "root_disk_in_flight\troot_disk_discard_ops\troot_disk_discard_sectors\t"
         "journald_state\tjournald_wchan\tbtrfs_discardable_bytes\t"
         "net_dev\tnet_rx_err\tnet_tx_err\tnet_rx_drop\tnet_tx_drop\t"
         "net_carrier_changes\n"
@@ -90,13 +90,41 @@ let
     _JOURNALD_PID = ""
 
 
-    def nvme_stat(index):
-        parts = read("/sys/block/nvme" + str(index) + "n1/stat").split()
+    def root_disk():
+        # The kernel's NVMe enumeration order is not stable across boots
+        # (nvme0n1/nvme1n1 have swapped more than once), so resolve the
+        # whole disk that backs "/" instead of hard-coding a device name.
+        # btrfs reports an anonymous st_dev for the filesystem itself, so
+        # take the source device from the mount table and resolve the
+        # partition's rdev.
+        source = ""
+        for line in read("/proc/self/mounts").splitlines():
+            parts = line.split()
+            if len(parts) >= 2 and parts[1] == "/":
+                source = parts[0]
+                break
+        if not source:
+            return ""
+        try:
+            st = os.stat(source)
+            dev = os.path.realpath(
+                "/sys/dev/block/%d:%d" % (os.major(st.st_rdev), os.minor(st.st_rdev))
+            )
+            return os.path.basename(os.path.dirname(dev))
+        except OSError:
+            return ""
+
+
+    def disk_stat():
+        name = root_disk()
+        if not name:
+            return ["", "0", "0", "0", "0", "0"]
+        parts = read("/sys/block/" + name + "/stat").split()
         if len(parts) < 14:
-            return ["0", "0", "0", "0", "0"]
+            return [name, "0", "0", "0", "0", "0"]
         # writes completed, sectors written, in-flight I/O,
         # discards completed, sectors discarded
-        return [parts[4], parts[6], parts[8], parts[11], parts[13]]
+        return [name, parts[4], parts[6], parts[8], parts[11], parts[13]]
 
 
     def journald_pid():
@@ -178,7 +206,7 @@ let
             gpu_hwmon_attr("fan1_input", "0"),
             nvme_temp(0),
             nvme_temp(1),
-            *nvme_stat(1),
+            *disk_stat(),
             *journald_state(),
             btrfs_discardable(),
             *net_stats(),
