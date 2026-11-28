@@ -128,6 +128,10 @@ let
       # or the user session appearing after this Hermes started) republishes
       # the touch port instead of leaving the pointer on stale coordinates.
       ./geometry-refresh.patch
+      # Prelogin: the user Hermes cannot reach the greeter compositor, so a
+      # greeter-side helper publishes the layout in /run/hermes/greeter-geometry;
+      # use it when the compositor (wlr/kscreen/Mutter) geometry is unavailable.
+      ./greeter-geometry-fallback.patch
     ];
     postPatch = ''
       install -Dm644 ${./package-lock.json} package-lock.json

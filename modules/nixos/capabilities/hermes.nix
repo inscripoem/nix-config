@@ -119,6 +119,57 @@ let
   # module imported.
   niriBin = config.programs.niri.package or pkgs.niri;
 
+  # Prelogin greeter geometry: the user Hermes cannot reach the greeter
+  # compositor (different user and runtime dir), so a child of the greeter
+  # niri publishes the layout it chose. tmpfiles creates /run/hermes with
+  # the greeter as owner; the user service reads the file as a fallback in
+  # getHermesKmsDisplayGeometry.
+  greeterGeometryPublisher = pkgs.writeShellApplication {
+    name = "hermes-greeter-geometry";
+    runtimeInputs = [ niriBin pkgs.jq pkgs.coreutils ];
+    text = ''
+      set -euo pipefail
+
+      dir=/run/hermes
+      file=$dir/greeter-geometry
+
+      while true; do
+        if [ -z "''${NIRI_SOCKET:-}" ]; then
+          for socket in "$XDG_RUNTIME_DIR"/niri.*.sock; do
+            if [ -S "$socket" ]; then
+              export NIRI_SOCKET="$socket"
+              break
+            fi
+          done
+        fi
+
+        if [ -d "$dir" ] && outputs=$(niri msg --json outputs 2>/dev/null); then
+          geometry=$(printf '%s' "$outputs" | jq -r '
+            .["Virtual-1"] as $v
+            | ([to_entries[] | select(.value.logical != null) | .value.logical]) as $logical
+            | if ($v == null) or ($v.logical == null) or (($logical | length) == 0) then
+                "valid=0"
+              else
+                ($logical | map(.x) | min) as $min_x
+                | ($logical | map(.y) | min) as $min_y
+                | ($logical | map(.x + .width) | max) as $max_x
+                | ($logical | map(.y + .height) | max) as $max_y
+                | (($v.logical.scale // 1)) as $scale
+                | "valid=1\noffset_x=\(((($v.logical.x - $min_x) * $scale) | round))\noffset_y=\(((($v.logical.y - $min_y) * $scale) | round))\nenvironment_width=\(((($max_x - $min_x) * $scale) | round))\nenvironment_height=\(((($max_y - $min_y) * $scale) | round))"
+              end
+          ' 2>/dev/null) || geometry="valid=0"
+
+          tmp=$(mktemp "$dir/.greeter-geometry.XXXXXX")
+          printf '%s\n' "$geometry" > "$tmp"
+          chmod 0644 "$tmp"
+          mv "$tmp" "$file"
+        fi
+
+        sleep 1
+      done
+    '';
+  };
+
   # The greeter runs as root outside any user session: with
   # greeterWaylandUser set it waits for that session's Wayland socket and
   # captures it with wlr-screencopy (KMS capture hits EGL_BAD_MATCH when
@@ -480,7 +531,16 @@ in
       layout {
           background-color "#000000"
       }
+      ${lib.optionalString (cfg.prelogin && cfg.virtualDisplay.enable && cfg.greeterWaylandUser != null) ''
+        spawn-at-startup "${greeterGeometryPublisher}/bin/hermes-greeter-geometry"
+      ''}
     '';
+
+    # /run/hermes is the handoff between the greeter helper and the user
+    # service; the greeter owns it, the user only reads.
+    systemd.tmpfiles.rules = lib.mkIf (cfg.prelogin && cfg.virtualDisplay.enable && cfg.greeterWaylandUser != null) [
+      "d /run/hermes 0755 ${cfg.greeterWaylandUser} ${config.users.users.${cfg.greeterWaylandUser}.group} -"
+    ];
 
     # Root system service: streams the greeter before any user logs in.
     # greetd registers the display-manager.service alias (see the NixOS

@@ -1,0 +1,82 @@
+--- a/src/platform/linux/virtual_display.cpp	2026-11-28 22:27:28.633031444 +0800
++++ b/src/platform/linux/virtual_display.cpp	2026-11-28 22:27:38.621129211 +0800
+@@ -8299,6 +8299,50 @@
+     return render_fd;
+   }
+ 
++  bool read_greeter_geometry(int &offset_x, int &offset_y,
++                             int &environment_width, int &environment_height) {
++    std::ifstream file {"/run/hermes/greeter-geometry"};
++    if (!file) {
++      return false;
++    }
++    bool valid = false;
++    int x = 0, y = 0, width = 0, height = 0;
++    std::string line;
++    while (std::getline(file, line)) {
++      const auto equals = line.find('=');
++      if (equals == std::string::npos) {
++        continue;
++      }
++      const auto key = line.substr(0, equals);
++      const auto value = line.substr(equals + 1);
++      int parsed = 0;
++      std::istringstream parser {value};
++      parser >> parsed;
++      if (!parser) {
++        continue;
++      }
++      if (key == "valid") {
++        valid = parsed == 1;
++      } else if (key == "offset_x") {
++        x = parsed;
++      } else if (key == "offset_y") {
++        y = parsed;
++      } else if (key == "environment_width") {
++        width = parsed;
++      } else if (key == "environment_height") {
++        height = parsed;
++      }
++    }
++    if (!valid || width <= 0 || height <= 0) {
++      return false;
++    }
++    offset_x = x;
++    offset_y = y;
++    environment_width = width;
++    environment_height = height;
++    return true;
++  }
++
+   bool getHermesKmsDisplayGeometry(const std::string &display_name,
+                                    int &offset_x, int &offset_y,
+                                    int &environment_width, int &environment_height) {
+@@ -8357,17 +8401,26 @@
+       if (!wayland_display.empty() && wayland_display.front() != '/' && !runtime_dir.empty()) {
+         wayland_display = runtime_dir + "/" + wayland_display;
+       }
+-      return wl::output_geometry(
++      if (wl::output_geometry(
+         wayland_display,
+         connector,
+         offset_x,
+         offset_y,
+         environment_width,
+         environment_height
+-      );
++      )) {
++        return true;
++      }
+     }
+ #endif
+ 
++    // A prelogin Hermes cannot reach the greeter compositor; a greeter-side
++    // helper publishes the layout it chose. The 2 s geometry refresh picks
++    // this up after the user session appears.
++    if (read_greeter_geometry(offset_x, offset_y, environment_width, environment_height)) {
++      return true;
++    }
++
+     return false;
+   }
+ 
