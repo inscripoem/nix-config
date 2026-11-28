@@ -115,7 +115,17 @@ A Hermes started before the session has no `WAYLAND_DISPLAY`; after the
 last client disconnects, the session watcher re-execs it into the user
 manager's environment (upstream's design). Until that happens Hermes' own
 app list and clipboard are unavailable, and the absolute-input geometry is
-refreshed from the session once its display becomes visible. Rollback:
+refreshed from the session once its display becomes visible. At the
+greeter itself it cannot see the greeter compositor's layout (different
+user/socket), so absolute input uses output-local coordinates; with the
+virtual output as a second monitor the pointer is offset until login
+(observed 2026-11-28: "Could not resolve compositor geometry" at 21:59:53,
+resolved to 1920,0 in 3840x1080 at 22:00:07). This tree publishes that
+geometry: a dms-greeter helper spawned by the greeter niri writes the
+Virtual-1 offset/envelope to `/run/hermes/greeter-geometry`, and
+`greeter-geometry-fallback.patch` uses it when compositor geometry is
+unavailable. If the helper fails, use the client's relative-mouse mode at
+the greeter. Rollback:
 `prelogin = false`, then `nhs switch`.
 
 The streaming CLI is installed as `hermes-stream`, not `hermes`: the Nous
@@ -168,18 +178,34 @@ Intel render GPU unlocks the whole feature.
 ### Electron/Chromium and the virtual-output hotplug (known issue)
 
 Hermes creates and removes the Hermes-KMS virtual output per client
-session. Each change is a DRM hotplug, and Chromium's Ozone/Wayland
-backend treats an output global that disappears under a running app as
-fatal (`wl_output ... is unavailable` → SIGTRAP). A running Electron app
-(1Password, 2026-11-28) can be left on its Crash Reporter singleton;
-because that dialog opens on another output, the symptom reads as "the
-launcher does nothing". Mitigation in this tree: the 1Password autostart
-passes `--ozone-platform=x11` (XWayland), and 1Password should be quit
-before logging out while the display topology is changing. The root fix
-— not implemented — is a stable connector: load hermes-kms with
-`initial_enabled=1` and keep `output "Virtual-1" { off }` in niri, so the
-wl_output global exists from boot and the output is only lit while a
-client streams; hermes must then not claim or disconnect it per session.
+session (and can retain a paused session's output after a client quits).
+Each change is a DRM hotplug. A running Electron app (1Password,
+2026-11-28) was left on its Crash Reporter singleton; because that dialog
+opens on another output, the symptom reads as "the launcher does nothing".
+Controlled tests on 2026-11-28 held Virtual-1 with hermes-kmsctl and ran
+a disposable Chromium 157 Wayland window and a disposable Electron 43.8.3
+app; removing the wl_output global with `niri msg output Virtual-1 off`
+did not kill either process (they moved to DP-3), so fatal global removal
+is not generic to Chromium/Electron. The retained 1Password minidump from
+00:39 is SIGTRAP on the main thread at a 1Password/Electron frame called
+from GLib's main-context dispatch; no Wayland/Ozone frame was resolved
+(1Password ships no symbols), so the hotplug attribution is unconfirmed.
+The X11 mitigation is conservative. As of 2026-11-28 1Password runs Wayland again
+(`--ozone-platform=wayland`) on the 1080p profile; the X11 flag was
+removed after the old crash report was moved and no new SIGTRAP occurred
+at login or stream start/end. Restore `--ozone-platform=x11` if the crash
+recurs. A stable connector was investigated on 2026-11-28. The DRM connector is
+already persistent; the hotplug is the compositor's `wl_output`. niri's
+`off` and wlr-output-management `DisableHead` remove the output and destroy
+the global, so `initial_enabled=1` plus an `off` block does not keep it.
+Hermes also disconnects boot-enabled unowned outputs and closes its owner fd
+on the prelogin re-exec, and the driver has no "disabled but connected"
+mode. A stable global therefore needs either an always-enabled Virtual-1
+(a permanent second monitor) with Hermes/driver owner-fd retention and a
+DMS filter for the Hermes KMS head, or a niri patch that retains a disabled
+output. The per-session hotplug plus the XWayland mitigation above remains
+the working setup; a 1080p virtual profile is the no-4K compromise for X11
+scaling.
 
 ### Second-monitor model
 
