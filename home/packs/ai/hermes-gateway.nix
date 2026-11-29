@@ -3,11 +3,24 @@
 let
   cfg = config.packs.ai;
 
+  # Upstream's nix lane never passes a release version: nix/hermes-agent.nix
+  # defaults `version` to "0.0.0" and nix/packages.nix does not override it,
+  # so the install stamp (and `hermes --version`) reports 0.0.0. Plugin
+  # manifests gate on requires_hermes both at install and at load
+  # (hermes-session-reset-policy needs >=0.21.0), so a 0.0.0 base version
+  # blocks every gated plugin. Read the CalVer release date from the flake
+  # input itself so `nix flake update hermes-agent` keeps this current.
+  hermesRelease = builtins.head (builtins.match
+    ".*__release_date__ = \"([^\"]+)\".*"
+    (builtins.readFile (hermes-agent.outPath + "/hermes_cli/__init__.py")));
+
   # Official upstream package (full dependency set): feishu SDK, tirith and
   # locales are preinstalled, and the wrapper already suffixes the complete
   # runtime toolchain (rg/git/ssh/ffmpeg/tirith/clipboard + node+npm), so no
   # PATH override is needed here.
-  hermesPkg = hermes-agent.packages.${pkgs.stdenv.hostPlatform.system}.default;
+  hermesPkg = (hermes-agent.packages.${pkgs.stdenv.hostPlatform.system}.default).override {
+    version = hermesRelease;
+  };
 
   # Runtime interpreter of hermesPkg. `bin/python3` does not exist in the
   # wrapper package — the interpreter lives in the sealed venv that the
