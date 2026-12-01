@@ -1,7 +1,8 @@
 # Arc A380 power observations
 
 The platform moved to B760M (i5-13400TEF) on 2026-10-26. `pcie_port_pm=off`
-was an H410 hard-hang mitigation and was removed with that board.
+was an H410 hard-hang mitigation; it was re-added on this board and removed
+again on 2026-12-01 with the stock-kernel run.
 
 ASPM changed twice on this board. `pcie_aspm.policy=powersave` was added
 2026-10-26: kernel policy over capability-negotiated links, not the "forced
@@ -9,11 +10,13 @@ ASPM" register tuning removed 2026-08-03. On 2026-10-31 it was replaced by
 `pcie_aspm=off` as a hard-freeze diagnostic after nine freezes: the firmware
 was found with every ASPM option Enabled, `_OSC` does not hand the OS the
 PCIe power-management control bit, and r8169 manages RTL8125B ASPM outside
-the kernel policy scope. The [current
-profile](../hosts/briefcase/gpu/intel-arc-a380.nix) disables the kernel ASPM
-subsystem outright and refuses driver-initiated enables; its own comment
-estimates ~2-4 W of idle power for that. What applied to the H410 lives in
-[idle hangs](hard-hang-cstate.md).
+the kernel policy scope. That parameter was removed on 2026-12-01 for the
+stock-kernel run; the FADT still declares PCIe ASPM unsupported, so the
+kernel uses the BIOS configuration. Its historical ~2-4 W idle estimate is
+below. What applied to the H410 lives in [idle hangs](hard-hang-cstate.md).
+
+2026-12-01: the ASPM/PCIe parameters and measurements below are the
+historical record; the current cmdline carries none of them.
 
 ## Power with ASPM L1 (B760M, measured 2026-10-26)
 

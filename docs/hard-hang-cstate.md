@@ -321,6 +321,11 @@ reach a stable machine quickly. If the freezes stop, remove entries one at a
 time to attribute the effect; a reversal test (remove the whole set and watch
 for a return within a few hours) is the strongest single check.
 
+2026-12-01: this entire set was removed for the stock-kernel run — the host
+`boot.kernelParams` string was deleted, and the i915 workarounds plus
+`pcie_aspm=off` were deleted from the GPU profile. The table above is kept as
+the historical record; the current cmdline carries none of it.
+
 ## Reusing the H410 + i3-10105F hardware
 
 If the retired board and CPU are pressed into service elsewhere, apply all
@@ -378,6 +383,11 @@ kernel.panic_on_oops / hardlockup_panic / softlockup_panic /
 hung_task_panic (30 s) — armed since the H410 era — never fired. Deaths
 occur cold-idle (load 0.05–0.3, GPU 300 MHz, CPU ~40 °C) and under load
 (up to 18) alike.
+
+2026-12-01: the panic sysctls above were removed from
+`modules/nixos/base/kernel.nix` as part of the stock-kernel direction; they
+never produced a pstore entry. The sampler, netconsole and iTCO remain as the
+freeze forensics/recovery.
 
 ### Trigger correlates (neither sufficient)
 
