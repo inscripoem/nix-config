@@ -258,7 +258,10 @@ prefetch_hash() {
 
 update_nix_field() {
   local file="$1" field="$2" new_value="$3"
-  # Matches:   field = "..."
+  # Matches every `field = "..."` line in the file. Files with more than
+  # one such field (workbuddy's embedded patchelf, multi-hash packages)
+  # must use a line-targeted sed instead, or the unrelated fields get
+  # clobbered.
   sed -i "s|${field} = \".*\"|${field} = \"${new_value}\"|" "$file"
 }
 
@@ -307,9 +310,13 @@ if should_update "workbuddy"; then
     pkg_bump "workbuddy" "$wb_current → $wb_version"
     note "prefetching (~430 MB deb) ..."
     wb_hash=$(prefetch_hash "$wb_url")
-    update_nix_field "$wb_nix" "version" "$wb_version"
+    # pkgs/workbuddy.nix also defines patchelf015 with its own version and
+    # hash, so update_nix_field's whole-file replace is unsafe here. Touch
+    # only the top-level version (first match) and the hash line directly
+    # below the deb URL.
+    sed -i "0,/^  version = \".*\"/s|^  version = \".*\"|  version = \"${wb_version}\"|" "$wb_nix"
     update_nix_field "$wb_nix" "rev" "$wb_rev"
-    update_nix_field "$wb_nix" "hash" "$wb_hash"
+    sed -i "/WorkBuddy-linux-x64-deb/{n;s|hash = \".*\"|hash = \"${wb_hash}\"|;}" "$wb_nix"
   fi
 fi
 

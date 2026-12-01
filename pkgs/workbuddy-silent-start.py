@@ -1,22 +1,23 @@
 #!/usr/bin/env python3
 """In-place silent-start patch for the workbuddy app.asar.
 
-Upstream shows the main window unconditionally once the renderer fires
-ready-to-show (the window is created with show:false and only this call
-ever maps it at boot). This script inserts an env gate in front of that
-one show() call, so an autostart launch with WORKBUDDY_SILENT_START=1
-stays in the tray; every other entry point (manual launch, tray click
-via showOrCreate, deeplinks) keeps its own unconditional show:
+Upstream reveals the main window from WindowManager.revealMainWindowOnStartup
+when the renderer reports ready-to-show (InitialRevealGate re-arms that event
+and adds a timeout fallback). This script inserts an env gate in front of the
+one startup show call, so an autostart launch with
+WORKBUDDY_SILENT_START=1 stays in the tray; every later entry point (tray
+click via TrayController.activateMainWindow, the toggle shortcut, deeplinks)
+calls show() on its own and keeps working:
 
-    this.mainWindow?.show();
-    ->  process.env.WORKBUDDY_SILENT_START||this.mainWindow?.show();
+    r!==`external-show`&&e.show()
+    ->  process.env.WORKBUDDY_SILENT_START||r!==`external-show`&&e.show()
 
 The patch is byte-length neutral: the 36-byte gate prefix is paid for by
-removing a 36-byte char-aligned window from a JSDoc comment in the same
-chunk, so every asar header offset stays valid and the archive is fixed
-up in place with no header surgery. Electron only enforces asar
-integrity hashes on macOS/Windows (the fuse is absent from this
-binary), so the hashes need no update on Linux.
+removing a 36-byte char-aligned window from the fallback log message in the
+same chunk, so every asar header offset stays valid and the archive is fixed
+up in place with no header surgery. Electron only enforces asar integrity
+hashes on macOS/Windows (the fuse is absent from this binary), so the hashes
+need no update on Linux.
 
 Every step asserts; an upstream update that reshuffles bytes fails the
 build loudly instead of silently skipping. In that case re-verify the
@@ -28,13 +29,17 @@ import struct
 import sys
 
 GATE = b"process.env.WORKBUDDY_SILENT_START||"
-SHOW = b"this.mainWindow?.show();"
-# Unique byte context pinning the boot-time show() inside its chunk.
-ANCHOR = b"this.mainWindow?.maximize();\n\t\t\tthis.mainWindow?.show();"
-# JSDoc line in the same chunk, positioned before ANCHOR; donates
-# exactly len(GATE) bytes of comment text to keep the archive
+# Unique tail of the startup reveal expression inside
+# revealMainWindowOnStartup; `||` binds looser than `&&`, so the inserted
+# gate short-circuits exactly this show call.
+SHOW = b"r!==`external-show`&&e.show()"
+# Unique byte context pinning the startup reveal inside its chunk.
+ANCHOR = b"n.savedState.isMaximized&&e.maximize(),r!==`external-show`&&e.show()"
+# Log-message fragment in the same chunk, positioned before ANCHOR. It is
+# plain template-literal text with no interpolation, so deleting exactly
+# len(GATE) bytes only shortens the log line and keeps the archive
 # byte-length neutral.
-DONOR = "负责首帧计时、traffic-light 位置、rendererReady 门禁与 pending 事件 flush。".encode()
+DONOR = b"after did-finish-load, fallback show"
 
 
 def fail(msg):
@@ -66,7 +71,7 @@ def main():
             if node.get("unpacked"):
                 return None
             start = base + int(node["offset"])
-            return (start, start + node["size"]) if start <= site < start + node["size"] else None
+            return (start, start + int(node["size"])) if start <= site < start + node["size"] else None
         for child in node["files"].values():
             span = locate(child)
             if span:
@@ -83,11 +88,11 @@ def main():
     if chunk.count(SHOW) != 1:
         fail(f"show call occurs {chunk.count(SHOW)} times inside its chunk, expected 1")
     if chunk.count(DONOR) != 1:
-        fail(f"donor comment occurs {chunk.count(DONOR)} times inside its chunk, expected 1")
+        fail(f"donor text occurs {chunk.count(DONOR)} times inside its chunk, expected 1")
 
     donor = chunk.find(DONOR)
     # First char-aligned window of exactly len(GATE) bytes inside the
-    # donor comment, so the removal cannot split a UTF-8 sequence.
+    # donor text, so the removal cannot split a UTF-8 sequence.
     sizes = [len(c.encode()) for c in DONOR.decode()]
     window = None
     acc = 0
@@ -104,7 +109,7 @@ def main():
             )
             break
     if window is None:
-        fail("donor comment has no char-aligned window of len(GATE) bytes")
+        fail("donor text has no char-aligned window of len(GATE) bytes")
     w_lo, w_hi = window
 
     gate_at = rel
@@ -121,7 +126,7 @@ def main():
         fh.write(patched)
     print(
         f"workbuddy silent-start patch: gated show() at archive offset {site} "
-        f"(chunk {start}..{end}, donated {w_hi - w_lo} comment bytes at {start + w_lo})"
+        f"(chunk {start}..{end}, donated {w_hi - w_lo} log bytes at {start + w_lo})"
     )
 
 
