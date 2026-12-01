@@ -18,7 +18,7 @@
 }:
 
 let
-  version = "0.1.4745";
+  version = "0.1.5169";
 
   # Upstream ships two Linux artifacts per release: the GUI build (this one,
   # dynamically linked against GTK 3 + WebKitGTK 4.1) and a static CLI build.
@@ -28,11 +28,11 @@ let
     {
       "x86_64-linux" = fetchurl {
         url = "https://github.com/yetone/magpie-releases/releases/download/v${version}/magpie-linux-amd64";
-        hash = "sha256-+vzzyXO/qCmuW8H7ftREhLjYUK8Suzpr5GykvuIszQ0=";
+        hash = "sha256-GAJR5BMoqxpt03x66Nzv/uk3wJ1KpyJFAVEe0TMKBEM=";
       };
       "aarch64-linux" = fetchurl {
         url = "https://github.com/yetone/magpie-releases/releases/download/v${version}/magpie-linux-arm64";
-        hash = "sha256-QquyRKZhPihJWXy3BghJXjwWW7KUuyYJAptaiZwGh+4=";
+        hash = "sha256-fosD1jsy/Ga12XPIVYfunekgq9YO2SWGP14A50H67Do=";
       };
     }
     .${stdenv.hostPlatform.system} or (throw "magpie: unsupported system ${stdenv.hostPlatform.system}");
