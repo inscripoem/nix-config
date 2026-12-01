@@ -58,23 +58,21 @@ let
         };
         modules.capabilities.hermes = {
           enable = true;
-          # prelogin: hermes starts at boot with the user manager (linger)
-          # and streams the greetd login screen through the hermes-kms
-          # virtual display, carrying the client connection into the
-          # desktop. Replaces the greeter/user dual-service handoff, which
-          # drops the stream for 5-8 s at login. Experimental upstream:
-          # only KDE+SDDM has been run; greetd+dms-greeter(niri) is
-          # untested, and the virtual display before login needs the
-          # hermes-kms session pool/broker, which pkgs/hermes-kms does not
-          # package yet. Rollback: prelogin = false, nhs switch.
-          prelogin = true;
-          # hermes-kms virtual display: per-client resolution via the
-          # out-of-tree DRM/KMS module. ON since the A380 swap
-          # (2026-11-27): iris advertises Linear among its dmabuf render
-          # formats and Intel VAAPI imports the linear scanout buffer, so
-          # the zero-copy path works end to end (radeonsi did not). See
-          # docs/remote-desktop.md section 3.
-          virtualDisplay.enable = true;
+          # prelogin: disabled 2026-11-29. With it on, the greetd greeter
+          # and the user session hand off DRM master while the hermes-kms
+          # virtual display is active, and two consecutive logins ended in
+          # a black screen (greeter fine; the user niri never took the
+          # output). The dual-service handoff below is the pre-A380
+          # behaviour and costs a 5-8 s stream drop at login. Rollback:
+          # prelogin = true together with virtualDisplay.enable = true.
+          prelogin = false;
+          # hermes-kms virtual display: disabled 2026-11-29. It is an
+          # out-of-tree DRM/KMS module (experimental upstream) and the only
+          # kernel-level component added in the A380 era; it also takes
+          # part in the login handoff above. The stream now follows the
+          # physical output (DP-3) instead of a per-client virtual one.
+          # Re-enable with prelogin = true for the zero-copy virtual path.
+          virtualDisplay.enable = false;
           # Dux Greeter runs niri as dms-greeter. Use that session's direct
           # wlr-screencopy socket because root KMS capture hits
           # EGL_BAD_MATCH while importing the root capture frame on this host.
@@ -94,9 +92,9 @@ let
         modules.capabilities.btrfs-scrub = {
           enable = true;
           # "/" covers the root filesystem's subvolumes. The separate
-          # /games volume is omitted while its disk is physically removed
-          # for the hard-freeze experiment (docs/hard-hang-cstate.md);
-          # add "/games" back when the disk returns.
+          # /games volume is omitted while its disk holds the temporary
+          # Debian freeze-control install; add "/games" back to scrub when
+          # the disk returns to /games after the freeze is fixed.
           fileSystems = [ "/" ];
         };
         # Freeze-experiment night-class cut (2026-11-27, one variable class
