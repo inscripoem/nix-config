@@ -1,48 +1,70 @@
 #!/usr/bin/env python3
-r"""Regex-based asar patcher for orca (Linux), five semantic edits.
+r"""Regex-based patcher for orca (Linux), five semantic edits.
 
 Upstream gates every piece of tray plumbing on win32/darwin, so the Linux
 build quits outright on window close, and there is no headless/silent
-boot path. This script makes five edits to app.asar:
+boot path. This script makes five edits across two targets:
 
+  app.asar.unpacked/out/main/chunks/system-tray-*.js (plain JS, in place):
   1. Tray creation gate (platform!==`win32`&&platform!==`darwin`
      -> win32 becomes linux). On Linux the tray is then created through
      the exact code Windows uses (bundled icon + context menu Open
      Orca/Quit); the darwin branch (template icon, menubar extras) is
      not taken.
-  2. Close-handler platform gate: same win32->linux swap, so the close
+  2. Tray click/tooltip gate: upstream keeps this on win32 even after tray
+     creation, so the Linux SNI item would have no tooltip and no click
+     handler. Un-gating it to linux makes a single left-click on the DMS
+     tray icon call Activate -> Electron's Tray click event -> onOpen,
+     restoring the hidden window. The tooltip text is "Orca"; Electron's
+     appindicator backend does not surface it as the SNI Title property,
+     so hosts keep showing the cosmetic Id "Orca_status_icon_1".
+
+  app.asar (archive re-laid out after patching, replacements may change
+  length):
+  3. Close-handler platform gate: same win32->linux swap, so the close
      event is allowed to consider hiding instead of quitting.
-  3. The persisted-setting read in the close handler becomes a constant
+  4. The persisted-setting read in the close handler becomes a constant
      falsy term (short-circuited, so the setting is never even read).
      Upstream's first-run settings migration persists
      "minimizeToTrayOnClose":false into profile-state.db for every fresh
      profile (verified in the wild), so a default-flip alone never helps
      existing profiles; treating the stored value as advisory makes
      close always hide.
-  4. The tray click/tooltip line keeps its win32 gate otherwise: the
-     linux build would never set a tooltip nor attach the click
-     handler, leaving the SNI item mute. Un-gating it to linux makes a
-     single left-click on the DMS tray icon call Activate -> Electron's
-     Tray click event -> onOpen, restoring the hidden window. The
-     tooltip text is "Orca"; note Electron's appindicator backend does
-     not surface it as the SNI Title property, so hosts keep showing
-     the cosmetic Id "Orca_status_icon_1".
-  5. Boot-time show funnel: inserts `process.env.ORCA_SILENT_START||`
-     in front of the show expression inside the main window's
+  5. Boot-time show funnel: inserts `!process.env.ORCA_SILENT_START&&`
+     in front of the inner quit check inside the main window's
      ready-to-show handler, so an autostart launch with
      ORCA_SILENT_START=1 boots to tray only (tray creation hooks the
      same ready-to-show event and is independent of window visibility;
      close-to-tray above keeps it resident). Every other entry point —
      manual launch (gate unset), tray Open Orca/click, second-instance
-     restore — keeps its own show path untouched. The expression was
-     `!X.Y()&&(a&&w.maximize(),X.Z(w))` through 1.4.246; 1.4.271
-     refactored it into a De Morgan form with a revealInBackground
-     branch (showInactive) and a fullscreen-restore tail, wrapped in a
-     one-shot latch, plus a win32/linux 10s fallback timer so the show
-     also fires without ready-to-show. The gate short-circuits the
-     whole group — fullscreen restore included — and the latch is set
-     before the gate, so the did-finish-load retrigger (and the 10s
-     fallback) stay no-ops under silent start too.
+     restore — keeps its own show path untouched.
+
+     The funnel shape changes between releases; re-verify against the
+     current main-runtime.js when the anchor misses. 1.4.271 used a
+     De Morgan form where the reveal group was an expression statement;
+     1.4.283 wraps it in a one-shot latch and uses the group's value as
+     an if condition, moving the fullscreen restore into the body:
+
+       if(!c&&(c=!0,clearFallbackTimer(),!getIsQuitting()&&(
+           revealInBackground?(showInactive(),savedMax&&linux&&maximize())
+                             :(savedMax&&maximize(),show()),
+           savedFullScreen&&!isQuitting&&!revealInBackground))){
+         setFullScreen(!0)
+       }
+
+     That is why the gate must be conjunctive. A `...||` prefix was
+     harmless in 1.4.271's expression position, but here autostart makes
+     the whole condition truthy and runs the fullscreen-restore body on
+     the hidden window; enter-full-screen then persists
+     windowFullScreen:true, and every later launch (manual or tray)
+     reopens fullscreen. (Observed on 1.4.283: state flipped false ->
+     true after the first silent start.)
+
+     The gate is inserted before the inner `!getIsQuitting()&&` group,
+     i.e. after the latch is set and the fallback timer cleared, so the
+     did-finish-load retrigger and the 10s fallback stay no-ops under
+     silent start. Being conjunctive, it makes the condition false and
+     short-circuits the whole group — fullscreen restore included.
 
 Quit still works: the tray menu's Quit sets isQuitting first, and the
 close handler short-circuits on getIsQuitting() before the hide branch.
@@ -56,38 +78,55 @@ What still breaks the build: upstream refactoring one of the five sites
 themselves — which fails loudly with a context dump rather than
 silently shipping a close-quits-on-Linux regression.
 
-The archive is re-laid out after patching (every stored file's bytes
+Target discovery: the tray implementation moved out of the main bundle
+into the unpacked chunk in 1.4.283, so patches 1 and 2 locate the single
+system-tray-*.js next to the asar instead of scanning archive entries.
+Its win32->linux swaps are byte-neutral, so that file is rewritten in
+place; the asar is re-laid out separately (every stored file's bytes
 kept verbatim, all header offsets/sizes and the pickle framing
-recomputed, "unpacked" entries untouched), so replacements may change
-length. Electron only enforces asar integrity hashes on macOS/Windows
-(the EmbeddedAsarIntegrityValidation fuse is 0 in this binary), so no
-fuse handling is needed on Linux.
+recomputed, "unpacked" entries untouched). Electron only enforces asar
+integrity hashes on macOS/Windows (the EmbeddedAsarIntegrityValidation
+fuse is 0 in this binary), so no fuse handling is needed on Linux.
 
 Version bumps ride the llm-agents flake input (see home/packs/ai/orca.nix);
 there is no update-versions.sh section (same exemption class as the
 workbuddy autostart twin).
 """
 
+import glob
 import json
+import os
 import re
 import struct
 import sys
 
-GATE = b"process.env.ORCA_SILENT_START||"
+# Conjunctive: the funnel group is an if condition in 1.4.283, so silent
+# start must make it false (see patch 5 in the docstring).
+GATE = b"!process.env.ORCA_SILENT_START&&"
 
 # Minified identifiers may start with "$": 1.4.246 renamed the tray
 # tooltip helper to `$i`, which \w does not match.
 ID = rb"[\w$]+"
 
 # (name, pattern, replacement): replacement is a function over the match
-# bytes. win32->linux swaps are byte-length neutral; the P3/P5 edits are
-# not, which is fine under the re-layout below.
-PATCHES = [
+# bytes. win32->linux swaps are byte-length neutral, which is why the
+# unpacked tray chunk can be rewritten in place.
+TRAY_PATCHES = [
     (
         "tray-creation-gate",
         rb"process\.platform!==`win32`&&process\.platform!==`darwin`\)return null",
         lambda m: m.group(0).replace(b"win32", b"linux"),
     ),
+    (
+        "tray-click-tooltip-gate",
+        rb"process\.platform===`win32`\?\(" + ID + rb"\.setToolTip\(" + ID + rb"\(\)\)",
+        lambda m: m.group(0).replace(b"win32", b"linux"),
+    ),
+]
+
+# (name, pattern, replacement): these edit app.asar, whose header is
+# re-laid out after patching, so lengths may change.
+ASAR_PATCHES = [
     (
         "close-handler-platform-gate",
         rb"process\.platform!==`win32`\|\|(" + ID + rb")\.isRendererProcessGone\(\)",
@@ -98,25 +137,17 @@ PATCHES = [
         rb"(" + ID + rb")\?\.getSettings\(\)\.minimizeToTrayOnClose!==!0",
         lambda m: b"!!0&&" + m.group(0)[: -len(b"!==!0")],
     ),
-    (
-        "tray-click-tooltip-gate",
-        rb"process\.platform===`win32`\?\(" + ID + rb"\.setToolTip\(" + ID + rb"\(\)\)",
-        lambda m: m.group(0).replace(b"win32", b"linux"),
-    ),
-    # 1.4.271 reshaped the old `!X.Y()&&(a&&w.maximize(),X.Z(w))` into
-    # `X.Y()||(i?(w.showInactive(),a&&process.platform!==`win32`&&
-    # w.maximize()):(a&&w.maximize(),X.Z(w)),o&&!X.W()&&!i&&
-    # w.setFullScreen(!0))` — De Morgan form, revealInBackground branch,
-    # fullscreen-restore tail. Stable scaffolding: the maximize/
-    # showInactive/setFullScreen call shapes and the win32 comparison.
+    # 1.4.283 latch form (see module docstring). Stable scaffolding: the
+    # latch/timer wrapper, revealInBackground split, maximize/showInactive/
+    # setFullScreen call shapes, and the win32 comparison.
     (
         "boot-show-silent-gate",
-        rb"" + ID + rb"\." + ID + rb"\(\)\|\|\("
+        rb"!" + ID + rb"\." + ID + rb"\(\)&&\("
         + ID + rb"\?\(" + ID + rb"\.showInactive\(\)," + ID
         + rb"&&process\.platform!==`win32`&&" + ID + rb"\.maximize\(\)\):\("
         + ID + rb"&&" + ID + rb"\.maximize\(\)," + ID + rb"\." + ID
         + rb"\(" + ID + rb"\)\)," + ID + rb"&&!" + ID + rb"\." + ID
-        + rb"\(\)&&!" + ID + rb"&&" + ID + rb"\.setFullScreen\(!0\)\)",
+        + rb"\(\)&&!" + ID + rb"\)",
         lambda m: GATE + m.group(0),
     ),
 ]
@@ -126,13 +157,63 @@ def fail(msg):
     sys.exit(f"orca patch: {msg}")
 
 
+def find_tray_chunk(asar):
+    pattern = os.path.join(
+        os.path.dirname(asar),
+        "app.asar.unpacked",
+        "out",
+        "main",
+        "chunks",
+        "system-tray-*.js",
+    )
+    matches = sorted(glob.glob(pattern))
+    if len(matches) != 1:
+        fail(f"expected exactly one system-tray chunk matching {pattern}, found {len(matches)}")
+    return matches[0]
+
+
+def apply_tray_patches(path):
+    with open(path, "rb") as fh:
+        original = fh.read()
+    data = original
+    applied = []
+    for name, pattern, repl in TRAY_PATCHES:
+        linux_form = pattern.replace(b"win32", b"linux")
+        hits = list(re.finditer(pattern, data))
+        done = list(re.finditer(linux_form, data))
+        if not hits:
+            if len(done) == 1:
+                continue
+            fail(f"{name}: pattern matched 0 times in {path} (linux form: {len(done)}); refresh the anchor")
+        if len(hits) != 1 or done:
+            fail(
+                f"{name}: pattern matched {len(hits)} times in {path} "
+                f"(linux form: {len(done)}), expected 1; refresh the anchor"
+            )
+        m = hits[0]
+        data = data[: m.start()] + repl(m) + data[m.end() :]
+        applied.append(name)
+    if len(data) != len(original):
+        fail(f"{path}: tray patch changed the file length; byte-neutrality broken")
+    if data != original:
+        with open(path, "wb") as fh:
+            fh.write(data)
+    return applied
+
+
 def main():
     asar = sys.argv[1]
+    tray = find_tray_chunk(asar)
+    tray_applied = apply_tray_patches(tray)
+
     with open(asar, "rb") as fh:
         data = fh.read()
 
     if GATE in data:
-        print("orca patch: already applied, nothing to do")
+        if tray_applied:
+            print(f"orca patch: asar already patched; applied {', '.join(tray_applied)} to {tray}")
+        else:
+            print("orca patch: already applied, nothing to do")
         return
 
     # Frame layout: [0:4] pickle tag (4), [4:8] h1, [8:12] h2, [12:16] h3
@@ -175,7 +256,8 @@ def main():
     # match exactly one stored byte range, so a future reshuffle that moves
     # or duplicates a site fails loudly with its context instead of
     # silently skipping or corrupting a second match.
-    for name, pattern, repl in PATCHES:
+    applied = list(tray_applied)
+    for name, pattern, repl in ASAR_PATCHES:
         hits = []
         for rec in recs:
             for m in re.finditer(pattern, rec[3]):
@@ -192,6 +274,7 @@ def main():
         rec, m = hits[0]
         chunk = rec[3]
         rec[3] = chunk[: m.start()] + repl(m) + chunk[m.end() :]
+        applied.append(name)
 
     # Re-layout: sequential offsets, sizes updated in place (assignment
     # keeps each key's original position, so upstream JSON key order is
@@ -226,9 +309,8 @@ def main():
 
     with open(asar, "wb") as fh:
         fh.write(blob)
-    applied = ", ".join(name for name, _p, _r in PATCHES)
     print(
-        f"orca patch: applied {applied} to {asar} "
+        f"orca patch: applied {', '.join(applied)} to {asar} and {tray} "
         f"(archive re-laid out, {len(data)} -> {len(blob)} bytes)"
     )
 
