@@ -12,6 +12,7 @@ let
   freezeSampler = pkgs.writeText "freeze-sampler.py" ''
     import glob
     import os
+    import shutil
     import time
 
     LOG = "${logDir}/last.log"
@@ -217,29 +218,48 @@ let
     def rotate():
         try:
             if os.path.getsize(LOG) > MAX_BYTES:
+                # Shift the previous rotation so a boot longer than two
+                # 2 MiB chunks keeps its middle, then start a fresh LOG
+                # with the header (append alone would drop the columns).
+                if os.path.exists(LOG + ".1"):
+                    os.replace(LOG + ".1", LOG + ".2")
                 os.replace(LOG, LOG + ".1")
+                with open(LOG, "w") as handle:
+                    handle.write(HEADER)
         except OSError:
             pass
 
 
     def archive_previous_boot():
         # Rename the finished boot's log to a stamped archive instead of
-        # letting the next rotation overwrite it. The live LOG always holds
-        # the last rows of a boot (the freeze moment), .1 holds that same
-        # boot's older mid-boot rotation, and the last ARCHIVE_KEEP archives
-        # survive for forensics.
+        # letting the next rotation overwrite it. A boot longer than
+        # MAX_BYTES rotates; .1/.2 hold the older chunks and LOG the tail.
+        # Concatenate all of them so the archive keeps the whole boot
+        # (header included) instead of dropping the pre-rotation part.
         try:
             log_dir = os.path.dirname(LOG)
-            if os.path.exists(LOG) and os.path.getsize(LOG) > len(HEADER):
+            parts = [LOG + ".2", LOG + ".1", LOG]
+            if any(os.path.exists(p) and os.path.getsize(p) > len(HEADER) for p in parts):
                 stamp = time.strftime("%Y%m%d-%H%M%S")
-                os.replace(LOG, os.path.join(log_dir, "boot-%s.log" % stamp))
+                archive = os.path.join(log_dir, "boot-%s.log" % stamp)
+                with open(archive, "wb") as out:
+                    for part in parts:
+                        if os.path.exists(part):
+                            with open(part, "rb") as src:
+                                shutil.copyfileobj(src, out)
+                for part in parts:
+                    try:
+                        os.unlink(part)
+                    except OSError:
+                        pass
             archives = sorted(glob.glob(os.path.join(log_dir, "boot-*.log")))
             for path in archives[:-ARCHIVE_KEEP]:
                 os.unlink(path)
-            try:
-                os.unlink(LOG + ".1")
-            except OSError:
-                pass
+            for part in (LOG + ".2", LOG + ".1"):
+                try:
+                    os.unlink(part)
+                except OSError:
+                    pass
             with open(LOG, "w") as handle:
                 handle.write(HEADER)
         except OSError:
