@@ -30,32 +30,6 @@
   # iTCO_wdt owns /sys/class/watchdog/watchdog0.
   systemd.settings.Manager.RuntimeWatchdogSec = "30s";
 
-  # Silent hard-freeze isolation (2026-11-01). Community reports of the same
-  # logless freeze (journal cut mid-write, no panic, watchdog not firing) list
-  # these: keep the CPU in C1, stop using MWAIT, offload RCU callbacks, and
-  # disable DMA remapping. intel_idle is the active driver on this CPU, so the
-  # intel_idle cap is the one that takes effect; the processor cap covers the
-  # ACPI fallback. Remove entries one at a time to attribute a fix. Costs idle
-  # power and drops IOMMU isolation.
-  boot.kernelParams = [
-    "intel_idle.max_cstate=1"
-    "processor.max_cstate=1"
-    "idle=nomwait"
-    "rcu_nocbs=0-15"
-    "iommu=off"
-    # Last PCIe power path, closed for completeness (2026-11-12). Runtime PM
-    # of a port is a separate channel from ASPM and survives pcie_aspm=off,
-    # so 00:06.0 (CPU-side M.2, ACPI PEG0) still reported power/control=auto.
-    # Measured caveat: runtime_suspended_time stayed 0 for the whole boot on
-    # both root ports, so they never actually entered runtime suspend and
-    # this parameter is expected to be inert on this board. It costs nothing
-    # and pins the ports in D0 if a future arm starts autosuspending them.
-    # The switch is an __setup() parameter, not a module parameter, so look
-    # for it in /proc/kallsyms (pcie_port_pm_setup), not /sys/module.
-    # See docs/hard-hang-cstate.md.
-    "pcie_port_pm=off"
-  ];
-
   networking.hostName = "briefcase";
 
   # Palworld dedicated server — game port (UDP only; RCON/REST API would
@@ -68,6 +42,13 @@
   # exposes the auth gate. Unconditional like the class-wide LocalSend
   # opening in modules/nixos/desktop/display-managers.nix.
   networking.firewall.allowedTCPPorts = [ 3425 ];
+
+  # Orca runtime pairing from stationzero (home/packs/ai/orca.nix). The
+  # desktop app's runtime starts loopback-only; `orca pair --address
+  # <tailscale IP>` makes it listen on every interface, after which clients
+  # dial TCP 6768. Open it on tailscale0 only — the LAN stays closed, and
+  # this is narrower than trusting the whole interface.
+  networking.firewall.interfaces.tailscale0.allowedTCPPorts = [ 6768 ];
 
   # Pull in linux-firmware so Intel AX210 (and friends) get iwlwifi-*.ucode.
   # Without this the PCIe Wi-Fi half of the card fails to probe even though
