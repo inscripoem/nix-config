@@ -123,6 +123,31 @@ let
       };
     };
 
+    # Headless development box (Intel NUC8i5BEHS). The `server` class gives it
+    # the stable kernel and kernel.panic=60, so an unattended hang reboots
+    # instead of sitting dark until someone walks over to it.
+    picobox = {
+      arch = "x86_64-linux";
+      hardwarePath = ../hosts/picobox;
+      classes = [ "server" "lan" ];
+      hmEntryPoint = ../home/hosts/picobox.nix;
+      hmSharedModules = [ ];
+      deploy = false;
+      extraModules = [ disko.nixosModules.disko ];
+      extraConfig = {
+        modules.capabilities.smart.enable = true;
+        modules.capabilities.btrfs-scrub = {
+          enable = true;
+          # "/" is the NVMe root; "/data" is the standalone 860 EVO btrfs.
+          fileSystems = [ "/" "/data" ];
+        };
+        modules.capabilities.docker.enable = true;
+        # Opt-in per host by design: a server must never kill processes
+        # silently unless its own host declaration asked for it.
+        modules.capabilities.oom-guard.enable = true;
+      };
+    };
+
     vm = {
       arch = "x86_64-linux";
       hardwarePath = ../hosts/vm;

@@ -10,6 +10,7 @@ Personal NixOS and nix-darwin configuration, managed as a single flake.
 | `air` | macOS | Laptop managed with nix-darwin |
 | `vm` | NixOS | Virtual machine guest |
 | `nutshell` | NixOS | Windows Subsystem for Linux instance |
+| `picobox` | NixOS | Headless development box (Intel NUC8i5BEHS) |
 
 Host declarations live in `outputs/default.nix`.
 

@@ -34,17 +34,14 @@ let
   ];
 
   # Class directories deliberately left unclaimed by any host, with the
-  # reason each stays reserved. When the first real server host lands it
-  # will claim "server"; the staleReserved result then fails this audit
-  # until the whitelist entry is removed.
+  # reason each stays reserved. A class that a host starts using must be
+  # removed from this list in the same change: the staleReserved result
+  # fails this audit until the whitelist entry is gone. `server` was
+  # claimed by picobox on 2026-12-03.
   reservedClasses = [
     {
       name = "public";
       reason = "planned internet-facing hardening class; module is a TODO placeholder";
-    }
-    {
-      name = "server";
-      reason = "server posture (stable kernel, panic tuning) kept for the first managed server host";
     }
   ];
 

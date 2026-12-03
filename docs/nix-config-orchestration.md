@@ -15,6 +15,7 @@ collection). An unregistered file is silently ignored; see the notes in
 | `briefcase` | x86_64 Linux | `desktop`, `lan` | `home/hosts/briefcase.nix` |
 | `vm` | x86_64 Linux | `vm`, `desktop`, `lan` | `home/hosts/vm.nix` |
 | `nutshell` | x86_64 Linux / WSL | `wsl` | `home/hosts/nutshell.nix` |
+| `picobox` | x86_64 Linux | `server`, `lan` | `home/hosts/picobox.nix` |
 | `air` | Apple Silicon macOS | nix-darwin base | `home/hosts/air.nix` |
 
 Only hosts with `deploy = true` enter the remote deployment outputs.
