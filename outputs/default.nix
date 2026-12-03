@@ -146,11 +146,9 @@ let
         # silently unless its own host declaration asked for it.
         modules.capabilities.oom-guard.enable = true;
         # Remote access path for the agent runtimes. tailscale is the only
-        # capability that reaches the network beyond the LAN, and its port
-        # rule is scoped to the tailnet interface so every other interface
-        # stays closed to 6768 (`orca serve`).
+        # capability that reaches the network beyond the LAN; the ports it
+        # exposes are host-local policy and live in hosts/picobox/default.nix.
         modules.capabilities.tailscale.enable = true;
-        networking.firewall.interfaces."tailscale0".allowedTCPPorts = [ 6768 ];
       };
     };
 
