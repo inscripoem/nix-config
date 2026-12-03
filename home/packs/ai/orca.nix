@@ -43,10 +43,43 @@ in
       default = false;
       description = "autostart orca silently to tray at login (Linux only)";
     };
+
+    # Headless serve mode: `orca serve` as a systemd user service, so remote
+    # clients (the desktop app, the bundled web UI, a phone) pair over the
+    # network instead of sharing this host's desktop session. Verified
+    # 2026-12-04 on picobox with no DISPLAY and no Xvfb: the service comes up
+    # in ~5s, prints a pairing link, and serves the web client at
+    # <endpoint>/web-index.html. Agent-free browser tabs work too, through
+    # `orca tab create --headless` (in-process Chromium, no window, no CDP
+    # screencast) and `orca snapshot` (accessibility tree, not pixels).
+    serve = {
+      enable = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = "run orca serve as a systemd user service (headless host)";
+      };
+
+      # Orca binds 0.0.0.0 when --bind is omitted, and that default is the
+      # one we keep: a loopback listener strands every paired client as soon
+      # as the unit restarts, and the recovery path (`orca pair`) silently
+      # widens the sockets back to all interfaces anyway. Reachability is the
+      # firewall's job — open this port only on a trusted interface.
+      bind = lib.mkOption {
+        type = lib.types.str;
+        default = "0.0.0.0";
+        description = "address literal passed to orca serve --bind";
+      };
+
+      port = lib.mkOption {
+        type = lib.types.port;
+        default = 6768;
+        description = "TCP port for the orca serve listener";
+      };
+    };
   };
 
   config = lib.mkMerge [
-    (lib.mkIf cfg.orca.enable {
+    (lib.mkIf (cfg.orca.enable || cfg.orca.serve.enable) {
       home.packages = [ orcaPkg ];
     })
 
@@ -56,6 +89,34 @@ in
       # of referencing a store path that GC would orphan after an update.
       xdg.configFile."autostart/orca-ide.desktop".source =
         "${orcaPkg}/share/orca/orca-autostart.desktop";
+    })
+
+    (lib.mkIf (cfg.orca.serve.enable && pkgs.stdenv.hostPlatform.isLinux) {
+      systemd.user.services.orca-serve = {
+        Unit = {
+          Description = "Orca agent runtime server";
+          # No `After = [ "default.target" ]` here. Paired with
+          # WantedBy=default.target it forms an ordering cycle, and systemd
+          # resolves that by deleting one of the queued jobs without failing
+          # — observed 2026-12-01 on Arch, where openbox silently never
+          # started. Nothing in the runtime needs network-online ahead of
+          # time; the listener binds as soon as it is up.
+        };
+        Service = {
+          ExecStart = "${orcaPkg}/bin/orca serve --port ${
+            toString cfg.orca.serve.port
+          } --bind ${cfg.orca.serve.bind}";
+          # Telemetry is on by default upstream; this host has no reason to
+          # phone home from a gateway that only runs local agents.
+          Environment = [ "DO_NOT_TRACK=1" ];
+          # serve exits 3 when the port is taken by another Orca; a restart
+          # loop is what we want there, so the listener recovers on its own
+          # once the stale process is gone.
+          Restart = "on-failure";
+          RestartSec = 5;
+        };
+        Install.WantedBy = [ "default.target" ];
+      };
     })
   ];
 }

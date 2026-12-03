@@ -413,11 +413,17 @@ if should_update "magpie"; then
     pkg_bump "magpie" "$mg_current → $mg_version"
     x64_url="https://github.com/yetone/magpie-releases/releases/download/v${mg_version}/magpie-linux-amd64"
     arm64_url="https://github.com/yetone/magpie-releases/releases/download/v${mg_version}/magpie-linux-arm64"
+    cli_x64_url="https://github.com/yetone/magpie-releases/releases/download/v${mg_version}/magpie-cli-linux-amd64"
+    cli_arm64_url="https://github.com/yetone/magpie-releases/releases/download/v${mg_version}/magpie-cli-linux-arm64"
 
     note "prefetching x86_64 ..."
     x64_hash=$(prefetch_hash "$x64_url")
     note "prefetching aarch64 ..."
     arm64_hash=$(prefetch_hash "$arm64_url")
+    note "prefetching x86_64 (terminal build) ..."
+    cli_x64_hash=$(prefetch_hash "$cli_x64_url")
+    note "prefetching aarch64 (terminal build) ..."
+    cli_arm64_hash=$(prefetch_hash "$cli_arm64_url")
 
     update_nix_field "$mg_nix" "version" "$mg_version"
 
@@ -425,6 +431,11 @@ if should_update "magpie"; then
     sed -i "/magpie-linux-amd64/{n;s|hash = \".*\"|hash = \"${x64_hash}\"|;}" "$mg_nix"
     # Update aarch64 hash (first occurrence after the arm64 URL)
     sed -i "/magpie-linux-arm64/{n;s|hash = \".*\"|hash = \"${arm64_hash}\"|;}" "$mg_nix"
+    # Same for the terminal build, which lives in the same file under the
+    # `cli` output. The two patterns above cannot match these lines:
+    # "magpie-cli-linux-amd64" does not contain "magpie-linux-amd64".
+    sed -i "/magpie-cli-linux-amd64/{n;s|hash = \".*\"|hash = \"${cli_x64_hash}\"|;}" "$mg_nix"
+    sed -i "/magpie-cli-linux-arm64/{n;s|hash = \".*\"|hash = \"${cli_arm64_hash}\"|;}" "$mg_nix"
   fi
 fi
 

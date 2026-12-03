@@ -6,4 +6,28 @@
   imports = [ ../tui.nix ];
 
   packs.toolchain.enable = true;
+
+  # Agent runtime host. The agents themselves are CLIs, so the only thing
+  # that needs to survive without a desktop session is the layer above them:
+  # magpie speaks one translating endpoint to all of them, and orca serve
+  # hosts the sessions that remote clients attach to.
+  packs.ai = {
+    enable = true;
+
+    # Opt-outs from the `default = cfg.enable` group — none of these earn
+    # their place on a box nobody sits in front of:
+    aichat.enable = false; # TUI chat card, duplicates the agent CLIs
+    ck.enable = false; # semantic search over local code only
+    zcode.enable = false; # GUI launcher plus its .desktop entry
+
+    # Kept from that group: claude-code, codex, opencode, antigravity-cli,
+    # rtk. Added here:
+    hermes-agent.enable = true;
+    # Gateway on 127.0.0.1:3425 from the terminal build (no WebKit).
+    magpie.headless = true;
+    # Runtime server on 0.0.0.0:6768; the firewall opens it on tailscale0
+    # only (see outputs/default.nix). Pairing happens at runtime with
+    # `orca pair --address <host>`, so no address lives in this file.
+    orca.serve.enable = true;
+  };
 }

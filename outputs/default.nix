@@ -145,6 +145,12 @@ let
         # Opt-in per host by design: a server must never kill processes
         # silently unless its own host declaration asked for it.
         modules.capabilities.oom-guard.enable = true;
+        # Remote access path for the agent runtimes. tailscale is the only
+        # capability that reaches the network beyond the LAN, and its port
+        # rule is scoped to the tailnet interface so every other interface
+        # stays closed to 6768 (`orca serve`).
+        modules.capabilities.tailscale.enable = true;
+        networking.firewall.interfaces."tailscale0".allowedTCPPorts = [ 6768 ];
       };
     };
 

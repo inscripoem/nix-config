@@ -18,21 +18,48 @@
 }:
 
 let
-  version = "0.1.5169";
+  version = "0.1.5547";
 
-  # Upstream ships two Linux artifacts per release: the GUI build (this one,
-  # dynamically linked against GTK 3 + WebKitGTK 4.1) and a static CLI build.
-  # The GUI binary carries the full CLI surface too (magpie ls/tui/web ...),
-  # so one artifact serves both.
+  # Upstream ships two independent Linux artifacts per release, and they are
+  # not two entry points into one build:
+  #
+  #   magpie-linux-<arch>      GUI build, dynamically linked against GTK 3 +
+  #                            WebKitGTK 4.1. Carries the full CLI surface too.
+  #   magpie-cli-linux-<arch>  terminal build, no GTK/WebKit linkage at all.
+  #
+  # Both are installed here, into separate outputs, so a host picks one
+  # without dragging the other's dependencies into its closure: the default
+  # `out` is the GUI build, `cli` is the terminal build (verified 2026-12-04:
+  # `nix-store -q --references` on the cli output is empty and the binary runs
+  # standalone). Building either output realises both, so pinning the CLI on a
+  # headless host still downloads WebKit once at build time — after that only
+  # the 94 MiB cli output stays reachable.
+  #
+  # The terminal build hides the GUI subcommands (`magpie tray` answers "this
+  # build has no GUI"), and neither build has a `serve` subcommand: the
+  # headless entry point is `magpie web --no-open --gateway`.
   src =
     {
       "x86_64-linux" = fetchurl {
         url = "https://github.com/yetone/magpie-releases/releases/download/v${version}/magpie-linux-amd64";
-        hash = "sha256-GAJR5BMoqxpt03x66Nzv/uk3wJ1KpyJFAVEe0TMKBEM=";
+        hash = "sha256-x2hSRmAw5VQujI3IfLuAVCa3pdNf0HtmDXTLgWjpFko=";
       };
       "aarch64-linux" = fetchurl {
         url = "https://github.com/yetone/magpie-releases/releases/download/v${version}/magpie-linux-arm64";
-        hash = "sha256-fosD1jsy/Ga12XPIVYfunekgq9YO2SWGP14A50H67Do=";
+        hash = "sha256-D6T9BJQhJ7dyX2t+XD6JPG9l7iYFp+dJ18t5ED/gaqU=";
+      };
+    }
+    .${stdenv.hostPlatform.system} or (throw "magpie: unsupported system ${stdenv.hostPlatform.system}");
+
+  srcCli =
+    {
+      "x86_64-linux" = fetchurl {
+        url = "https://github.com/yetone/magpie-releases/releases/download/v${version}/magpie-cli-linux-amd64";
+        hash = "sha256-HZBLzWW38mQ4r6AhTdPkpcgHiVXJxUEAUg30GPtrg8A=";
+      };
+      "aarch64-linux" = fetchurl {
+        url = "https://github.com/yetone/magpie-releases/releases/download/v${version}/magpie-cli-linux-arm64";
+        hash = "sha256-lGaKf+PswEMCP+U91shTIej11KvUFitTE+tMwSs3Z/I=";
       };
     }
     .${stdenv.hostPlatform.system} or (throw "magpie: unsupported system ${stdenv.hostPlatform.system}");
@@ -59,7 +86,15 @@ let
 in
 stdenv.mkDerivation {
   pname = "magpie";
-  inherit version src;
+  inherit version;
+
+  inherit src srcCli;
+
+  # Default `out` keeps the GUI build; `cli` carries the terminal build only.
+  outputs = [
+    "out"
+    "cli"
+  ];
 
   # RUNPATH-only patchelf. autoPatchelfHook would also swap the interpreter
   # to the store glibc ld.so, and that rewrite segfaults this Go/CGO ELF in
@@ -72,6 +107,9 @@ stdenv.mkDerivation {
   # rename-style atomic write replaces the home-manager symlink, so the raw
   # binary must work on its own (bare --help and healthcheck pass,
   # verified 2026-10-28 on a patched copy).
+  #
+  # The terminal build is static and needs none of this; it is installed
+  # straight into $cli and never touches the wrapper below.
   nativeBuildInputs = [
     wrapGAppsHook3
     patchelf
@@ -85,6 +123,8 @@ stdenv.mkDerivation {
 
   # Libraries ride LD_LIBRARY_PATH instead of an ELF RPATH (see above), added
   # into wrapGAppsHook3's wrapper along with its usual GIO/pixbuf/schema env.
+  # wrapGAppsHook3 only wraps binaries under $out, so the cli output stays a
+  # bare static ELF.
   preFixup = ''
     gappsWrapperArgs+=(
       --prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath libs}
@@ -116,6 +156,9 @@ Categories=Development;Utility;
 MimeType=x-scheme-handler/magpie;
 Terminal=false
 EOF
+
+    # The terminal build: no GTK/WebKit, no wrapper, no desktop entry.
+    install -Dm0755 $srcCli $cli/bin/magpie
 
     runHook postInstall
   '';

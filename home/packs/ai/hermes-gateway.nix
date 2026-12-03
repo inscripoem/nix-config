@@ -81,7 +81,7 @@ in
   options.packs.ai.hermes-agent = {
     # Opt-in extra, not part of the pack bundle: unlike the members above it
     # defaults to false and is enabled per host in home/hosts/<host>.nix
-    # (currently briefcase only). Promote to `default = cfg.enable` if it
+    # (currently briefcase and picobox). Promote to `default = cfg.enable` if it
     # ever becomes standard issue.
     enable = lib.mkOption {
       type = lib.types.bool;
