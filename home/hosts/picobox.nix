@@ -1,9 +1,50 @@
 # Headless entry point: core plus the TUI group only. No desktop group, so
 # plasma-manager, niri, browser and editor-GUI modules stay out of the closure.
-{ ... }:
+{ pkgs, ... }:
 
 {
   imports = [ ../tui.nix ];
+
+  # 24/7 SSH identity. sops-nix decrypts /run/secrets/ssh_identity at
+  # activation; this user service loads it into a persistent agent. The
+  # key is the personal Ed25519 identity (keys/ssh-ed25519.pub).
+  services.ssh-agent.enable = true;
+
+  systemd.user.services.ssh-agent-load = {
+    Unit = {
+      Description = "Load the picobox SSH identity into ssh-agent";
+      After = [ "ssh-agent.service" ];
+      Requires = [ "ssh-agent.service" ];
+    };
+    Service = {
+      Type = "oneshot";
+      # sops-nix writes the secret at activation; under linger the user
+      # manager can start earlier, so wait briefly for the file.
+      ExecStartPre = pkgs.writeShellScript "wait-for-ssh-identity" ''
+        i=0
+        while [ "$i" -lt 60 ]; do
+          if [ -r /run/secrets/ssh_identity ]; then
+            exit 0
+          fi
+          ${pkgs.coreutils}/bin/sleep 1
+          i=$((i + 1))
+        done
+        exit 1
+      '';
+      ExecStart = "${pkgs.openssh}/bin/ssh-add /run/secrets/ssh_identity";
+      Environment = [ "SSH_AUTH_SOCK=%t/ssh-agent" ];
+    };
+    Install.WantedBy = [ "default.target" ];
+  };
+
+  # OpenSSH reads the agent from the environment. ssh-keygen does not read
+  # ssh_config, so the signing wrapper supplies the same socket fallback.
+  programs.ssh.settings."*".IdentityAgent = "SSH_AUTH_SOCK";
+  programs.git.settings.gpg.ssh.program =
+    toString (pkgs.writeShellScript "ssh-keygen-agent" ''
+      export SSH_AUTH_SOCK="''${SSH_AUTH_SOCK:-''${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/ssh-agent}"
+      exec ${pkgs.openssh}/bin/ssh-keygen "$@"
+    '');
 
   packs.toolchain.enable = true;
 
