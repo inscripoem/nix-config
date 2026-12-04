@@ -43,6 +43,18 @@ in
             which declares sops.secrets.ssh_identity.
           '';
         }
+        {
+          assertion =
+            !cfg.enable
+            || cfg.provider != "onepassword"
+            || (config.xdg.configFile ? "1Password/ssh/agent.toml");
+          message = ''
+            packs.ssh-identity provider = "onepassword" requires the
+            1Password desktop integration from home/desktop/1password.nix.
+            Import the desktop group on this host, or use provider = "sops"
+            on a headless host.
+          '';
+        }
       ];
     }
 
