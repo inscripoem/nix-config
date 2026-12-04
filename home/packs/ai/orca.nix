@@ -103,9 +103,16 @@ in
           # time; the listener binds as soon as it is up.
         };
         Service = {
-          ExecStart = "${orcaPkg}/bin/orca serve --port ${
-            toString cfg.orca.serve.port
-          } --bind ${cfg.orca.serve.bind}";
+          # Orca resolves gdbus and secret-tool by name from PATH when it
+          # talks to the Secret Service (Antigravity account switching,
+          # Cursor logins). Prepend them without dropping the inherited
+          # toolchain PATH; Orca's launcher only appends its own tools.
+          ExecStart = "${pkgs.writeShellScript "orca-serve" ''
+            export PATH=${lib.makeBinPath [ pkgs.glib pkgs.libsecret ]}:$PATH
+            exec ${orcaPkg}/bin/orca serve --port ${
+              toString cfg.orca.serve.port
+            } --bind ${cfg.orca.serve.bind}
+          ''}";
           # Telemetry is on by default upstream; this host has no reason to
           # phone home from a gateway that only runs local agents.
           Environment = [ "DO_NOT_TRACK=1" ];
