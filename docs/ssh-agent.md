@@ -228,6 +228,14 @@ The identity flows through SOPS:
 - Git signing uses `ssh-keygen` against the same agent; `op-ssh-sign` cannot
   use the sops-provisioned key.
 
+After rotating `secrets/ssh-identity.yaml`, restart the user agent so it
+reloads the new key; sops-nix does not restart user units:
+
+```sh
+systemctl --user restart ssh-agent
+systemctl --user restart ssh-agent-load
+```
+
 Security boundary: picobox's disks are not encrypted. The sops host key and the
 encrypted file are on the same machine, so this protects against repository and
 backup disclosure, not against someone taking the disk or booting the machine.
