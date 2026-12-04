@@ -23,6 +23,8 @@ in
       # half (`user.signingkey` above), so it works even if the agent
       # somehow forgets the key, $SSH_AUTH_SOCK is unset, or
       # `~/.config/1Password/ssh/agent.toml` excludes the signing vault.
+      # Headless hosts override this with the ssh-keygen wrapper from
+      # home/packs/ssh-identity.nix (provider = "sops").
       # See docs/ssh-agent.md §6.
       gpg.ssh.program = lib.mkDefault (lib.getExe' pkgs._1password-gui "op-ssh-sign");
       commit.gpgsign = true;

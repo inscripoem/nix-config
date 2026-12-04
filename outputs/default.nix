@@ -149,6 +149,9 @@ let
         # capability that reaches the network beyond the LAN; the ports it
         # exposes are host-local policy and live in hosts/picobox/default.nix.
         modules.capabilities.tailscale.enable = true;
+        # SOPS-hosted SSH identity for the persistent home-manager agent
+        # (packs.ssh-identity provider = "sops" in home/hosts/picobox.nix).
+        modules.capabilities.ssh-identity.enable = true;
       };
     };
 

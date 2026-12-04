@@ -15,35 +15,37 @@ on access to the desktop app and vault; keep the recovery path below available.
 | Source | Responsibility |
 |---|---|
 | [home/core/ssh.nix](../home/core/ssh.nix) | SSH settings and GitHub over port 443 |
-| [home/core/git.nix](../home/core/git.nix) | Signing key, `op-ssh-sign`, and allowed signers |
+| [home/core/git.nix](../home/core/git.nix) | Signing key, default `op-ssh-sign`, and allowed signers |
 | [1Password capability](../modules/nixos/capabilities/1password.nix) | NixOS CLI/GUI, polkit, and browser bridge |
-| [Desktop integration](../home/desktop/1password.nix) | Linux socket, GCR masks, vault allowlist, GUI autostart, and `IdentityAgent` |
+| [Desktop integration](../home/desktop/1password.nix) | Desktop-only 1P pieces: GCR masks, vault allowlist, GUI autostart |
 | [Darwin integration](../home/darwin/default.nix) | Native app signer and Group Containers socket |
-| [hosts/picobox/default.nix](../hosts/picobox/default.nix) | SOPS declaration for the picobox identity |
-| [home/hosts/picobox.nix](../home/hosts/picobox.nix) | Persistent agent, key-load unit, and local SSH/Git wiring |
+| [SSH identity pack](../home/packs/ssh-identity.nix) | `provider` choice and the agent/signing wiring for both profiles |
+| [SSH identity capability](../modules/nixos/capabilities/ssh-identity.nix) | SOPS declaration for the headless identity |
 
 Host selection lives in [outputs/default.nix](../outputs/default.nix).
-`briefcase` enables the system capability. `vm` imports desktop HM integration
-but does not enable that capability. `nutshell` uses the TUI/WSL entry; its
-WSL HM module currently adds no agent bridge. `picobox` is headless; its
-identity comes from `secrets/ssh-identity.yaml` through sops-nix and a local HM
-agent, not from the 1Password app. Importing shared SSH/Git policy alone does
-not provide a running agent on every host.
+`briefcase` enables the 1Password system capability, and both desktop hosts
+enable `packs.ssh-identity` with `provider = "onepassword"`. `vm` imports the
+desktop HM group but does not enable the 1Password capability; the pack still
+provides the desktop socket path. `nutshell` uses the TUI/WSL entry and enables
+no agent profile. `picobox` is headless: it enables
+`modules.capabilities.ssh-identity` and `packs.ssh-identity` with
+`provider = "sops"`, so its identity comes from
+`secrets/ssh-identity.yaml`, not the 1Password app.
 
 ## 2. Agent selection
 
 `IdentityAgent` directs OpenSSH to the chosen socket; `SSH_AUTH_SOCK` supports
 other agent clients, including `ssh-add`.
 
-- Linux desktop: `~/.1password/agent.sock`, exported as `SSH_AUTH_SOCK` and
-  pinned by a `Match host * exec "test -z $SSH_TTY"` block. The guard keeps an
-  inbound forwarded agent, delivered through `SSH_AUTH_SOCK`, usable from a
-  shell reached over SSH.
+- Linux desktop: `packs.ssh-identity` with `provider = "onepassword"` exports
+  `SSH_AUTH_SOCK` as `~/.1password/agent.sock` and pins it with `Match host *
+  exec "test -z $SSH_TTY"`. The guard keeps an inbound forwarded agent usable
+  from a shell reached over SSH.
 - Darwin: the native app's Group Containers socket, set in the Darwin module.
   Its path contains spaces and is quoted in the generated SSH configuration.
-- Headless hosts: no 1Password socket. `picobox` decrypts its identity from
-  `secrets/ssh-identity.yaml` and serves it from a local ssh-agent. See
-  [Headless hosts](#10-headless-hosts).
+- Headless hosts: `packs.ssh-identity` with `provider = "sops"` decrypts
+  `secrets/ssh-identity.yaml` at activation and serves it from a local
+  ssh-agent. See [Headless hosts](#10-headless-hosts).
 
 1Password must be running, signed in, and configured to use its SSH agent.
 The Linux allowlist selects the vault named `加密密钥`; this is a literal vault
@@ -108,9 +110,14 @@ material until authentication and signing both work.
 
 ## 6. Git signing
 
-Git invokes `op-ssh-sign` directly using the public key in
-[keys/ssh-ed25519.pub](../keys/ssh-ed25519.pub). It does not discover its signing
-key through `ssh-add`. Darwin selects the helper inside the native app.
+Desktop hosts invoke `op-ssh-sign` directly using the public key in
+[keys/ssh-ed25519.pub](../keys/ssh-ed25519.pub). It does not discover its
+signing key through `ssh-add`. Darwin selects the helper inside the native app.
+
+Headless hosts override `gpg.ssh.program` with the `ssh-keygen` wrapper from
+[the SSH identity pack](../home/packs/ssh-identity.nix). The wrapper uses the
+local agent socket; the key is the same public key, so `allowedSignersFile`
+and GitHub verification do not change.
 
 ```sh
 git config --show-origin --get gpg.ssh.program
@@ -120,7 +127,8 @@ git log -1 --show-signature
 
 The last command checks an existing commit, not whether a new signature can be
 created. Test creation during the next intended signed commit. The matching
-private key must be available to the native app.
+private key must be available to the selected agent: the 1Password app on
+desktops, or the sops-provisioned local agent on headless hosts.
 
 ## 7. Temporary recovery
 
@@ -193,7 +201,19 @@ GUI package does not help either, because the socket exists only while an
 unlocked GUI process runs in a graphical session.
 
 `picobox` is the headless host. It does not run 1Password and does not depend on
-a desktop being online. Its SSH identity is stored in SOPS:
+a desktop being online. Its SSH identity is stored in SOPS. The NixOS side is
+`modules.capabilities.ssh-identity`; the user side is `packs.ssh-identity` with
+`provider = "sops"`:
+
+```nix
+# outputs/default.nix (host declaration)
+modules.capabilities.ssh-identity.enable = true;
+
+# home/hosts/picobox.nix
+packs.ssh-identity = { enable = true; provider = "sops"; };
+```
+
+The identity flows through SOPS:
 
 - `secrets/ssh-identity.yaml` contains the personal Ed25519 private key whose
   public half is [keys/ssh-ed25519.pub](../keys/ssh-ed25519.pub). It has a
@@ -216,6 +236,8 @@ readable by that user as well. A TPM-sealed credential would improve the
 at-rest boundary but does not change runtime exposure.
 
 Adding another headless host: add its host age key to the
-`secrets/ssh-identity.yaml` rule, run `sops updatekeys`, and declare the same
-secret and agent on that host. Do not add it to the generic rule unless it also
-needs the other secrets.
+`secrets/ssh-identity.yaml` rule, run `sops updatekeys`, and enable
+`modules.capabilities.ssh-identity` plus `packs.ssh-identity` with
+`provider = "sops"` on that host. Do not add it to the generic rule unless it
+also needs the other secrets, and do not enable the sops profile on desktops;
+desktops use `provider = "onepassword"`.

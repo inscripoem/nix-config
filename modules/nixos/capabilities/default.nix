@@ -18,5 +18,6 @@
     ./lan-mouse.nix
     ./bluetooth.nix
     ./fan-argb.nix
+    ./ssh-identity.nix
   ];
 }
