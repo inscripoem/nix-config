@@ -9,16 +9,16 @@ files. The module's `owner`, `mode`, and optional `path` control access.
 
 - **Editor key:** a local age key at `~/.config/sops/age/keys.txt` for routine
   editing.
-- **Recovery key:** derived from a personal Ed25519 key stored in 1Password.
-  Recovery requires access to the private key bytes; the SSH agent alone
-  cannot decrypt SOPS files. It is the same key whose public half is
-  [keys/ssh-ed25519.pub](../keys/ssh-ed25519.pub); verify a local copy against
-  it as described in [SSH agent recovery](ssh-agent.md#7-temporary-recovery).
+- **Recovery key:** a standalone age key generated with `age-keygen` and stored
+  in 1Password as a separate item. It is not derived from any SSH key and is
+  not used for SSH authentication. Use it only if the editor key is lost.
 - **Host keys:** each registered machine decrypts using its SSH Ed25519 host
   key. Preserve that key across reinstalls or update the SOPS recipients.
 
-The current creation rule shares one recipient list across `secrets/*.yaml`.
-Adding a recipient to a file grants access to every secret in that file.
+There are two creation rules. `secrets/ssh-identity.yaml` has a dedicated rule
+scoped to picobox; the generic rule covers the other `secrets/*.yaml` files.
+Adding a recipient to a rule grants access to every file that rule matches.
+Picobox is deliberately not a recipient of the generic rule.
 
 ## 2. Editor setup
 
@@ -42,8 +42,11 @@ export SOPS_AGE_KEY_FILE="$HOME/.config/sops/age/keys.txt"
 An existing recipient must rewrap each affected encrypted file:
 
 ```sh
-sops updatekeys secrets/wifi.yaml
-sops updatekeys secrets/builder.yaml
+for f in secrets/builder.yaml secrets/nixbuild.yaml secrets/wifi.yaml \
+         secrets/ssh-identity.yaml; do
+  [ -f "$f" ] || continue
+  sops updatekeys "$f"
+done
 ```
 
 A newly generated key cannot decrypt old files until this is done. Back up the
@@ -52,50 +55,53 @@ key to grant access to its replacement.
 
 ### Recovering a lost editor key
 
-Use `nix shell nixpkgs#ssh-to-age nixpkgs#age nixpkgs#sops` if needed. Create a
-private directory outside the checkout:
+Use `nix shell nixpkgs#age nixpkgs#sops` if needed. Create a private directory
+outside the checkout:
 
 ```sh
 sops_recovery_dir=$(mktemp -d "$HOME/sops-recovery.XXXXXX")
 ```
 
-From a device where 1Password is accessible, export the registered recovery
-SSH item's Ed25519 private key to `$sops_recovery_dir/id_ed25519`. Convert it
-to an age identity; the subshell restricts permissions and refuses to overwrite
-an existing output:
+Export the recovery age key from 1Password to
+`$sops_recovery_dir/recovery.agekey`, then restrict it and confirm its public
+recipient:
 
 ```sh
-(
-  set -euC
-  umask 077
-  chmod 600 "$sops_recovery_dir/id_ed25519"
-  ssh-to-age -private-key -i "$sops_recovery_dir/id_ed25519" \
-    > "$sops_recovery_dir/age-key.txt"
-)
-age-keygen -y "$sops_recovery_dir/age-key.txt"
+chmod 700 "$sops_recovery_dir"
+chmod 600 "$sops_recovery_dir/recovery.agekey"
+age-keygen -y "$sops_recovery_dir/recovery.agekey"
 ```
 
-Stop if conversion fails. Compare the printed public recipient with the recovery
-entry in `.sops.yaml`. Generate a replacement editor key using the setup above
-(preserve any existing key file first), and replace the lost editor recipient
-in `.sops.yaml`, keeping the recovery and host recipients. Rewrap both files
-using the recovery identity:
+The printed recipient must match the recovery entry in `.sops.yaml`. Generate a
+replacement editor key using the setup above (preserve any existing key file
+first), and add its recipient to both creation rules. Use the recovery key to
+rewrap every encrypted file:
 
 ```sh
-SOPS_AGE_KEY_FILE="$sops_recovery_dir/age-key.txt" sops updatekeys secrets/wifi.yaml
-SOPS_AGE_KEY_FILE="$sops_recovery_dir/age-key.txt" sops updatekeys secrets/builder.yaml
+for f in secrets/builder.yaml secrets/nixbuild.yaml secrets/wifi.yaml \
+         secrets/ssh-identity.yaml; do
+  [ -f "$f" ] || continue
+  SOPS_AGE_KEY_FILE="$sops_recovery_dir/recovery.agekey" sops updatekeys "$f"
+done
 ```
 
 Verify each file with the replacement editor key without printing plaintext:
 
 ```sh
-SOPS_AGE_KEY_FILE="$HOME/.config/sops/age/keys.txt" sops --decrypt secrets/wifi.yaml > /dev/null
-SOPS_AGE_KEY_FILE="$HOME/.config/sops/age/keys.txt" sops --decrypt secrets/builder.yaml > /dev/null
+for f in secrets/builder.yaml secrets/nixbuild.yaml secrets/wifi.yaml \
+         secrets/ssh-identity.yaml; do
+  [ -f "$f" ] || continue
+  SOPS_AGE_KEY_FILE="$HOME/.config/sops/age/keys.txt" sops --decrypt "$f" > /dev/null
+done
 ```
 
-After both succeed and the replacement key has a private backup, remove the
-temporary exported SSH key and converted age identity. Keep the recovery item
-in 1Password for future use.
+After the replacement key has a private backup, remove the lost editor
+recipient from `.sops.yaml` and run `sops updatekeys` for each file again.
+Removing a recipient does not rotate the data key: run `sops rotate -i` for
+each file if the removed key must not decrypt future versions. Old Git history
+remains decryptable with the removed key; rotate the underlying secret values
+as well if the key is considered compromised. Finally, shred the temporary
+recovery identity and keep the recovery item in 1Password for future use.
 
 ## 3. Registering a host
 
@@ -105,11 +111,13 @@ Obtain the host's age public key over a trusted connection:
 ssh root@HOST 'ssh-to-age -i /etc/ssh/ssh_host_ed25519_key.pub'
 ```
 
-Add it to `.sops.yaml`, then run `sops updatekeys` for the required files using
-an existing recipient. On a new installation, either deploy a baseline that
-does not require undecryptable secrets, or provision the registered host key
-with `nixos-anywhere --extra-files`. Wired networking alone does not fix a
-SOPS activation failure.
+Add it under the rule for the files it must decrypt, then run
+`sops updatekeys` for those files using an existing recipient. A host added
+only for `secrets/ssh-identity.yaml` belongs under that dedicated rule, not the
+generic one. On a new installation, either deploy a baseline that does not
+require undecryptable secrets, or provision the registered host key with
+`nixos-anywhere --extra-files`. Wired networking alone does not fix a SOPS
+activation failure.
 
 ## 4. Editing and adding secrets
 
@@ -149,6 +157,12 @@ example of a `sops.templates` environment file consumed by a service.
 |---|---|---|
 | `secrets/wifi.yaml` | `wifi_HKHomeNet_5G_ssid`, `wifi_HKHomeNet_5G_psk`, `wifi_HKHomeNet_ssid`, `wifi_HKHomeNet_psk` | [WiFi profiles capability](../modules/nixos/capabilities/wifi-profiles.nix) |
 | `secrets/nixbuild.yaml` | `nixbuildnet_builder_ed25519` | [nixbuild.net capability](../modules/nixos/capabilities/nixbuild-net.nix) |
+| `secrets/ssh-identity.yaml` | `ssh_identity` | Persistent ssh-agent on picobox (see [SSH agent](ssh-agent.md#10-headless-hosts)) |
+
+`secrets/ssh-identity.yaml` stores the personal Ed25519 identity (public half
+`keys/ssh-ed25519.pub`) for picobox's 24/7 ssh-agent. The key is the encrypted
+content, not a recipient; picobox's host key is a recipient of this file only.
+The generic rule does not grant picobox access to the other secrets.
 
 `secrets/builder.yaml` is kept as an archive. Its `wyse3040_builder_ed25519`
 key lost its consumer when the wyse3040 host left the flake on 2026-10-29;

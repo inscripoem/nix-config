@@ -10,6 +10,10 @@
 #   1. $SSH_AUTH_SOCK -> ~/.1password/agent.sock
 #      Catches non-OpenSSH consumers (ssh-add, rsync, IDE Git
 #      integrations, anything calling libssh* through env discovery).
+#      ssh_config's IdentityAgent pins the same socket for OpenSSH, but
+#      only outside an SSH session: inside one, an explicit IdentityAgent
+#      would shadow an inbound forwarded socket. Headless hosts use a
+#      local agent instead; see docs/ssh-agent.md §10.
 #
 #   2. Mask gcr-ssh-agent.{socket,service}
 #      Otherwise gnome-keyring's SSH bridge races for the same role,
@@ -31,6 +35,14 @@
   # See item (1) above.
   home.sessionVariables = {
     SSH_AUTH_SOCK = "$HOME/.1password/agent.sock";
+  };
+
+  # IdentityAgent takes precedence over $SSH_AUTH_SOCK, so pin it only when
+  # this host is used locally (no SSH_TTY). An inbound forwarded session
+  # keeps the SSH_AUTH_SOCK that sshd set, and OpenSSH falls back to that
+  # variable when no IdentityAgent is configured.
+  programs.ssh.settings."Match host * exec \"test -z $SSH_TTY\"" = {
+    IdentityAgent = "~/.1password/agent.sock";
   };
 
   # See item (2) above. An empty unit file under ~/.config/systemd/user/

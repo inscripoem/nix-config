@@ -1,31 +1,42 @@
-# SOPS key configuration. Each recipient listed below can decrypt the
-# secrets in `secrets/*.yaml`. The `.age` public keys are safe to
-# commit — they only encrypt. Decryption needs the corresponding
-# private key, which lives on each host (via /etc/ssh/ssh_host_ed25519_key)
-# and on the editor's workstation (`~/.config/sops/age/keys.txt`).
+# SOPS key configuration. Each creation rule lists the age recipients for
+# the files it matches; the first matching rule wins. A recipient can
+# decrypt every secret in those files. The age public keys are safe to
+# commit — they only encrypt. Decryption uses the corresponding private
+# key: the editor age key (a file), the recovery age key (stored in
+# 1Password), or a host's /etc/ssh/ssh_host_ed25519_key.
+#
+# `secrets/ssh-identity.yaml` has its own rule and is scoped to picobox.
+# Do not add hosts to the generic rule just because they need that file.
 #
 # Add a new host:
 #   1. SSH into the host: `ssh-to-age -i /etc/ssh/ssh_host_ed25519_key.pub`
-#   2. Append the age pubkey under `age:` below
-#   3. `sops updatekeys secrets/wifi.yaml` to re-encrypt for the new recipient
+#   2. Append the age pubkey under the rule for the files it must decrypt
+#   3. `sops updatekeys <file>` for each file that rule matches
 #
-# Edit a secrets file: `sops secrets/wifi.yaml` (needs editor key).
+# Edit a secrets file: `sops secrets/<name>.yaml` (needs editor key).
 # See docs/secrets.md for the full workflow.
 keys:
 creation_rules:
-  - path_regex: secrets/.*\.yaml$
+  # Persistent SSH identity for picobox. The encrypted content is the
+  # personal Ed25519 key whose public half is keys/ssh-ed25519.pub; that
+  # key is not a recipient of this file.
+  - path_regex: secrets/ssh-identity\.yaml$
     age:
-      # ═══ Recipients that can decrypt secrets ═══
-      #
       # Editor key (daily use — age-keygen, ~/.config/sops/age/keys.txt).
       - age1kf6vrxsmudkel2tth5mjx8x4wcan7p4ypwjehme7pregkpgmfs6q9nv28q
-      #
-      # Recovery key (last resort — derived from a personal SSH ed25519 key
-      # in 1Password via `ssh-to-age -i pub`). Use this only if your editor
-      # machine is lost; extract the SSH key from 1Password and run
-      # `ssh-to-age -private-key` to recover.
-      - age16h824wezx4qenw4zu4ed4pdes8vms5erf45fy0v2n9ct53r7tedsz8d7mv
-      #
+      # Recovery key (standalone age key stored in 1Password).
+      - age10d2h8hxw6spmcukrc440e3pf6uczxtlk39a00jerj7hcy7p62g3st7u6ll
+      # picobox (host key — auto-decrypt on NixOS activation via
+      # /etc/ssh/ssh_host_ed25519_key).
+      - age14pkjnp35gsl6v5g80jwzgsmksz4qlss4rfzu6z5x7aurgaaf69lsx2jeaw
+
+  - path_regex: secrets/.*\.yaml$
+    age:
+      # Editor key (daily use — age-keygen, ~/.config/sops/age/keys.txt).
+      - age1kf6vrxsmudkel2tth5mjx8x4wcan7p4ypwjehme7pregkpgmfs6q9nv28q
+      # Recovery key (standalone age key stored in 1Password). It is not
+      # derived from the personal SSH key.
+      - age10d2h8hxw6spmcukrc440e3pf6uczxtlk39a00jerj7hcy7p62g3st7u6ll
       # briefcase (host key — auto-decrypt on NixOS activation via
       # /etc/ssh/ssh_host_ed25519_key).
       - age1mu6fuurmsg0pys7gsnep3p8tvtu536mqjjy67egu35uljfjq75asglllvk
