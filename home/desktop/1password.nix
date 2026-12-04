@@ -1,26 +1,20 @@
-# Home-side 1Password wiring (everything that lives under $HOME).
+# Home-side 1Password desktop wiring (everything under $HOME except the
+# SSH agent profile).
 #
 # System-side counterpart (`programs._1password{,-gui}`, browser
 # allowlist) is in `system/1password.nix`; the two together
 # form a complete 1Password integration.
 #
-# Three things happen here, all conceptually "tell the rest of the user
-# session that the SSH agent is the 1Password one":
+# SSH agent selection lives in home/packs/ssh-identity.nix. Desktop hosts
+# enable it with provider = "onepassword", which owns SSH_AUTH_SOCK and
+# IdentityAgent. This file keeps the desktop-only pieces:
 #
-#   1. $SSH_AUTH_SOCK -> ~/.1password/agent.sock
-#      Catches non-OpenSSH consumers (ssh-add, rsync, IDE Git
-#      integrations, anything calling libssh* through env discovery).
-#      ssh_config's IdentityAgent pins the same socket for OpenSSH, but
-#      only outside an SSH session: inside one, an explicit IdentityAgent
-#      would shadow an inbound forwarded socket. Headless hosts use a
-#      local agent instead; see docs/ssh-agent.md §10.
-#
-#   2. Mask gcr-ssh-agent.{socket,service}
+#   1. Mask gcr-ssh-agent.{socket,service}
 #      Otherwise gnome-keyring's SSH bridge races for the same role,
 #      ends up squatting on /run/user/<uid>/keyring/ssh, and silently
 #      shadows the 1Password agent for some tools.
 #
-#   3. ~/.config/1Password/ssh/agent.toml
+#   2. ~/.config/1Password/ssh/agent.toml
 #      1Password's allowlist of which vault items count as SSH keys.
 #      Without it the agent defaults to vault = "Employee"; on this
 #      account the actual keys live in vault = "加密密钥", so the
@@ -29,23 +23,22 @@
 # Full design rationale, layer model, recovery procedures: see
 # docs/ssh-agent.md.
 
-{ pkgs, ... }:
+{ config, pkgs, ... }:
 
 {
-  # See item (1) above.
-  home.sessionVariables = {
-    SSH_AUTH_SOCK = "$HOME/.1password/agent.sock";
-  };
+  assertions = [
+    {
+      assertion =
+        config.packs.ssh-identity.enable
+        && config.packs.ssh-identity.provider == "onepassword";
+      message = ''
+        Desktop 1Password integration requires
+        packs.ssh-identity = { enable = true; provider = "onepassword"; }.
+      '';
+    }
+  ];
 
-  # IdentityAgent takes precedence over $SSH_AUTH_SOCK, so pin it only when
-  # this host is used locally (no SSH_TTY). An inbound forwarded session
-  # keeps the SSH_AUTH_SOCK that sshd set, and OpenSSH falls back to that
-  # variable when no IdentityAgent is configured.
-  programs.ssh.settings."Match host * exec \"test -z $SSH_TTY\"" = {
-    IdentityAgent = "~/.1password/agent.sock";
-  };
-
-  # See item (2) above. An empty unit file under ~/.config/systemd/user/
+  # See item (1) above. An empty unit file under ~/.config/systemd/user/
   # is interpreted by systemd as a masked unit -- it wins over the
   # /etc/systemd/user/ copy installed by services.gnome.gnome-keyring.
   # We keep gnome-keyring itself enabled because it still serves the
@@ -53,7 +46,7 @@
   # only its SSH-agent personality is unwanted. See docs/ssh-agent.md
   # §3 for why XDG autostart shadowing does NOT work on gcr >= 4.
   #
-  # See item (3) above. Scope = whole vault, not single item: any new
+  # See item (2) above. Scope = whole vault, not single item: any new
   # key dropped into "加密密钥" via the 1P GUI works without a `nhs`.
   # 1Password offers them in vault insertion order; if we ever hit
   # MaxAuthTries=6 against some server, promote specific items above

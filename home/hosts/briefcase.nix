@@ -1,6 +1,11 @@
 {
   imports = [ ../desktop.nix ];
 
+  packs.ssh-identity = {
+    enable = true;
+    provider = "onepassword";
+  };
+
   packs.ai.enable = true;
   # Opt-in extras from packs.ai (defaults to false) — this host only.
   packs.ai.hermes-agent.enable = true;

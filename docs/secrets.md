@@ -164,6 +164,12 @@ example of a `sops.templates` environment file consumed by a service.
 content, not a recipient; picobox's host key is a recipient of this file only.
 The generic rule does not grant picobox access to the other secrets.
 
+The consumer pair is `modules/nixos/capabilities/ssh-identity.nix` and
+`home/packs/ssh-identity.nix` with `provider = "sops"`. Adding another headless
+host means adding its host key to the dedicated rule, running `sops
+updatekeys`, and enabling that pair on the host. Desktops use the 1Password
+provider and are not recipients of this file.
+
 `secrets/builder.yaml` is kept as an archive. Its `wyse3040_builder_ed25519`
 key lost its consumer when the wyse3040 host left the flake on 2026-10-29;
 the orphan entry is harmless and no module reads the file anymore.

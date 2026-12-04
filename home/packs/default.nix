@@ -22,6 +22,7 @@
     ./office.nix
     ./onedrive.nix
     ./remote.nix
+    ./ssh-identity.nix
     ./toolchain.nix
   ];
 }
