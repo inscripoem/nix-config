@@ -14,6 +14,11 @@
 
   packs.toolchain.enable = true;
 
+  # OneDrive sync (abraunegg client, monitor-mode user service). The
+  # headless box authorises through the device-code flow once; linger is
+  # already on, so the user service starts from boot without a login.
+  packs.onedrive.enable = true;
+
   # Agent runtime host. The agents themselves are CLIs, so the only thing
   # that needs to survive without a desktop session is the layer above them:
   # magpie speaks one translating endpoint to all of them, and orca serve
