@@ -30,7 +30,7 @@ The admin shell is `ssh eu.nixbuild.net`; `usage`, `builds`, `ssh-keys` and
 |---|---|
 | Capability module | [nixbuild-net.nix](../modules/nixos/capabilities/nixbuild-net.nix) |
 | Encrypted key | `secrets/nixbuild.yaml` → `nixbuildnet_builder_ed25519` |
-| Host switch | `modules.capabilities.nixbuild-net.enable` (enabled on briefcase) |
+| Host switch | `modules.capabilities.nixbuild-net.enable` (enabled on briefcase and picobox) |
 | Per-switch override | `nhsr` (remote-first), `nhsc` (strict remote), `nhsf` (local-first retry) |
 
 The module writes root's SSH client configuration for `eu.nixbuild.net`
@@ -40,9 +40,10 @@ into `knownHosts`, and one `x86_64-linux` build machine entry with
 `big-parallel`, `ca-derivations`, `kvm`, `nixos-test`).
 
 Builds print `on 'ssh://eu.nixbuild.net'` when a derivation runs remotely.
-Enabling the capability on another host is a one-line change in
-`outputs/default.nix`; all hosts share the account, so the CPU budget does not
-grow with the number of clients.
+`secrets/nixbuild.yaml` has a dedicated creation rule that includes briefcase
+and picobox; all hosts share the same daemon key, so the CPU budget does not
+grow with the number of clients. Enabling the capability on another host also
+requires adding its host key to that rule and running `sops updatekeys`.
 
 ## Scheduling
 

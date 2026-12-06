@@ -5,8 +5,9 @@
 # key: the editor age key (a file), the recovery age key (stored in
 # 1Password), or a host's /etc/ssh/ssh_host_ed25519_key.
 #
-# `secrets/ssh-identity.yaml` has its own rule and is scoped to picobox.
-# Do not add hosts to the generic rule just because they need that file.
+# `secrets/ssh-identity.yaml`, `secrets/wifi.yaml`, `secrets/nixbuild.yaml`
+# and `secrets/keyring.yaml` have dedicated rules. Do not add hosts to the
+# generic rule just because they need one of those files.
 #
 # Add a new host:
 #   1. SSH into the host: `ssh-to-age -i /etc/ssh/ssh_host_ed25519_key.pub`
@@ -21,6 +22,44 @@ creation_rules:
   # personal Ed25519 key whose public half is keys/ssh-ed25519.pub; that
   # key is not a recipient of this file.
   - path_regex: secrets/ssh-identity\.yaml$
+    age:
+      # Editor key (daily use — age-keygen, ~/.config/sops/age/keys.txt).
+      - age1kf6vrxsmudkel2tth5mjx8x4wcan7p4ypwjehme7pregkpgmfs6q9nv28q
+      # Recovery key (standalone age key stored in 1Password).
+      - age10d2h8hxw6spmcukrc440e3pf6uczxtlk39a00jerj7hcy7p62g3st7u6ll
+      # picobox (host key — auto-decrypt on NixOS activation via
+      # /etc/ssh/ssh_host_ed25519_key).
+      - age14pkjnp35gsl6v5g80jwzgsmksz4qlss4rfzu6z5x7aurgaaf69lsx2jeaw
+
+  # WiFi profiles and the nixbuild.net daemon key are shared by briefcase
+  # and picobox. Keep one rule per file: enabling picobox for WiFi must not
+  # also grant it the unrelated archived builder key covered by the generic
+  # rule.
+  - path_regex: secrets/wifi\.yaml$
+    age:
+      # Editor key (daily use — age-keygen, ~/.config/sops/age/keys.txt).
+      - age1kf6vrxsmudkel2tth5mjx8x4wcan7p4ypwjehme7pregkpgmfs6q9nv28q
+      # Recovery key (standalone age key stored in 1Password).
+      - age10d2h8hxw6spmcukrc440e3pf6uczxtlk39a00jerj7hcy7p62g3st7u6ll
+      # briefcase (host key).
+      - age1mu6fuurmsg0pys7gsnep3p8tvtu536mqjjy67egu35uljfjq75asglllvk
+      # picobox (host key).
+      - age14pkjnp35gsl6v5g80jwzgsmksz4qlss4rfzu6z5x7aurgaaf69lsx2jeaw
+
+  - path_regex: secrets/nixbuild\.yaml$
+    age:
+      # Editor key (daily use — age-keygen, ~/.config/sops/age/keys.txt).
+      - age1kf6vrxsmudkel2tth5mjx8x4wcan7p4ypwjehme7pregkpgmfs6q9nv28q
+      # Recovery key (standalone age key stored in 1Password).
+      - age10d2h8hxw6spmcukrc440e3pf6uczxtlk39a00jerj7hcy7p62g3st7u6ll
+      # briefcase (host key).
+      - age1mu6fuurmsg0pys7gsnep3p8tvtu536mqjjy67egu35uljfjq75asglllvk
+      # picobox (host key).
+      - age14pkjnp35gsl6v5g80jwzgsmksz4qlss4rfzu6z5x7aurgaaf69lsx2jeaw
+
+  # Password that unlocks picobox's login keyring at boot. It is consumed
+  # by the headless-keyring capability and pack; no desktop host needs it.
+  - path_regex: secrets/keyring\.yaml$
     age:
       # Editor key (daily use — age-keygen, ~/.config/sops/age/keys.txt).
       - age1kf6vrxsmudkel2tth5mjx8x4wcan7p4ypwjehme7pregkpgmfs6q9nv28q

@@ -152,6 +152,13 @@ let
         # SOPS-hosted SSH identity for the persistent home-manager agent
         # (packs.ssh-identity provider = "sops" in home/hosts/picobox.nix).
         modules.capabilities.ssh-identity.enable = true;
+        # Remote builds and the WiFi backup path. Both files have dedicated
+        # SOPS rules that include picobox; see .sops.yaml.
+        modules.capabilities.nixbuild-net.enable = true;
+        modules.capabilities.wifi-profiles.enable = true;
+        # Headless Secret Service for Orca's Antigravity account vault.
+        # The matching user service is packs.headless-keyring in the HM entry.
+        modules.capabilities.headless-keyring.enable = true;
       };
     };
 

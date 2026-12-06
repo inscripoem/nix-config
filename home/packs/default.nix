@@ -19,6 +19,7 @@
     ./ai
     ./creative.nix
     ./gaming.nix
+    ./headless-keyring.nix
     ./office.nix
     ./onedrive.nix
     ./remote.nix

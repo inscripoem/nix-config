@@ -12,6 +12,11 @@
     provider = "sops";
   };
 
+  # Headless Secret Service for Orca's Antigravity account vault. The
+  # matching NixOS capability declares secrets/keyring.yaml; this pack runs
+  # the user service that unlocks it at boot.
+  packs.headless-keyring.enable = true;
+
   packs.toolchain.enable = true;
   home.sessionVariables.CARGO_BUILD_JOBS = "2";
 

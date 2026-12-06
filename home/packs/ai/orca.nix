@@ -97,6 +97,11 @@ in
       systemd.user.services.orca-serve = {
         Unit = {
           Description = "Orca agent runtime server";
+          # Only hosts that enable packs.headless-keyring define this unit.
+          # Wants (not Requires) keeps serve usable on hosts without it;
+          # Orca then falls back to refusing Antigravity account changes.
+          Wants = [ "headless-keyring.service" ];
+          After = [ "headless-keyring.service" ];
           # No `After = [ "default.target" ]` here. Paired with
           # WantedBy=default.target it forms an ordering cycle, and systemd
           # resolves that by deleting one of the queued jobs without failing

@@ -10,11 +10,12 @@
 # the SOPS plumbing that supplies their SSID/PSK.
 #
 # Why a capability and not part of base:
-#   - The profiles are host-specific: only the machines that will
-#     actually roam onto HKHomeNet need them. Servers on fixed
-#     Ethernet links and WSL (nutshell — its network is handed down
-#     by Windows) do not, and they must not be forced to consume
-#     the wifi.yaml SOPS secret they cannot decrypt.
+#   - The profiles are host-specific: only machines that roam onto
+#     HKHomeNet or need a wireless backup path use them. Fixed-Ethernet
+#     servers and WSL (nutshell — its network is handed down by Windows)
+#     do not; picobox opts in for a backup path when its cable is pulled.
+#     Hosts that do not opt in must not be forced to consume the
+#     wifi.yaml SOPS secret they cannot decrypt.
 #   - Making it opt-in means unrelated hosts never trigger the
 #     `setupSecrets` activation snippet for wifi.yaml (which fails
 #     when the host's age key is not a recipient in .sops.yaml).

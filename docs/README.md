@@ -10,6 +10,7 @@ selection, module layout, and deployment commands.
 | macOS recovery generations | [Original migration recovery](nix-config-orchestration.md#original-migration-recovery) |
 | Wyse 3040 hardware notes and DietPi layout | [Wyse 3040](wyse3040.md) |
 | Encrypted credentials | [SOPS and age](secrets.md) |
+| Headless Secret Service | [GNOME Keyring on picobox](headless-keyring.md) |
 | SSH authentication and Git signing | [1Password integration](ssh-agent.md) |
 | Shell history | [Atuin and Zsh](atuin-zsh.md) |
 | Running unpackaged software | [Ad-hoc software tools](adhoc-software.md) |

@@ -8,6 +8,7 @@
     ./tailscale.nix
     ./sdcard.nix
     ./oom-guard.nix
+    ./headless-keyring.nix
     ./impermanence.nix
     ./remote-build-client.nix
     ./smart.nix
