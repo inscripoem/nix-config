@@ -15,12 +15,14 @@ files. The module's `owner`, `mode`, and optional `path` control access.
 - **Host keys:** each registered machine decrypts using its SSH Ed25519 host
   key. Preserve that key across reinstalls or update the SOPS recipients.
 
-There are five creation rules. `secrets/ssh-identity.yaml`,
-`secrets/wifi.yaml`, `secrets/nixbuild.yaml`, and `secrets/keyring.yaml` each
-have a dedicated rule; the generic rule covers the remaining
-`secrets/*.yaml` files (currently `secrets/builder.yaml`). Adding a recipient
-to a rule grants access to every file that rule matches. Picobox is
-deliberately not a recipient of the generic rule.
+There are five creation rules today. `secrets/ssh-identity.yaml`,
+`secrets/wifi.yaml`, `secrets/nixbuild.yaml`, and
+`secrets/keyring/picobox.yaml` each have a dedicated rule; the generic rule
+covers the remaining `secrets/*.yaml` files (currently
+`secrets/builder.yaml`). Each additional headless host gets its own
+`secrets/keyring/<host>.yaml` rule; never share a keyring rule between
+hosts. Adding a recipient to a rule grants access to every file that rule
+matches. Picobox is deliberately not a recipient of the generic rule.
 
 ## 2. Editor setup
 
@@ -45,7 +47,7 @@ An existing recipient must rewrap each affected encrypted file:
 
 ```sh
 for f in secrets/builder.yaml secrets/nixbuild.yaml secrets/wifi.yaml \
-         secrets/keyring.yaml \
+         secrets/keyring/*.yaml \
          secrets/ssh-identity.yaml; do
   [ -f "$f" ] || continue
   sops updatekeys "$f"
@@ -82,7 +84,7 @@ key to rewrap every encrypted file:
 
 ```sh
 for f in secrets/builder.yaml secrets/nixbuild.yaml secrets/wifi.yaml \
-         secrets/keyring.yaml \
+         secrets/keyring/*.yaml \
          secrets/ssh-identity.yaml; do
   [ -f "$f" ] || continue
   SOPS_AGE_KEY_FILE="$sops_recovery_dir/recovery.agekey" sops updatekeys "$f"
@@ -93,7 +95,7 @@ Verify each file with the replacement editor key without printing plaintext:
 
 ```sh
 for f in secrets/builder.yaml secrets/nixbuild.yaml secrets/wifi.yaml \
-         secrets/keyring.yaml \
+         secrets/keyring/*.yaml \
          secrets/ssh-identity.yaml; do
   [ -f "$f" ] || continue
   SOPS_AGE_KEY_FILE="$HOME/.config/sops/age/keys.txt" sops --decrypt "$f" > /dev/null
@@ -162,7 +164,7 @@ example of a `sops.templates` environment file consumed by a service.
 |---|---|---|
 | `secrets/wifi.yaml` | `wifi_HKHomeNet_5G_ssid`, `wifi_HKHomeNet_5G_psk`, `wifi_HKHomeNet_ssid`, `wifi_HKHomeNet_psk` | [WiFi profiles capability](../modules/nixos/capabilities/wifi-profiles.nix) |
 | `secrets/nixbuild.yaml` | `nixbuildnet_builder_ed25519` | [nixbuild.net capability](../modules/nixos/capabilities/nixbuild-net.nix) |
-| `secrets/keyring.yaml` | `keyring_pass` | Headless Secret Service (see [headless keyring](headless-keyring.md)) |
+| `secrets/keyring/<host>.yaml` | `keyring_pass` | Headless Secret Service on that host (see [headless keyring](headless-keyring.md)) |
 | `secrets/ssh-identity.yaml` | `ssh_identity` | Persistent ssh-agent on picobox (see [SSH agent](ssh-agent.md#10-headless-hosts)) |
 
 `secrets/ssh-identity.yaml` stores the personal Ed25519 identity (public half
@@ -187,12 +189,13 @@ a system daemon rather than by an activation-stage service: sops-nix writes it
 to `/run/secrets` with `root:root` and mode `0400`, and rotating it restarts
 nix-daemon.
 
-`secrets/keyring.yaml` holds `keyring_pass`, the password that unlocks
-picobox's login keyring at boot. The NixOS capability declares it and the
-`packs.headless-keyring` user service feeds it to `gnome-keyring-daemon
---unlock`; see [headless keyring](headless-keyring.md). Changing the SOPS value
-without changing the keyring password prevents the existing keyring from
-unlocking.
+`secrets/keyring/picobox.yaml` holds `keyring_pass`, the password that
+unlocks picobox's login keyring at boot. The NixOS capability declares it and
+the `packs.headless-keyring` user service feeds it to `gnome-keyring-daemon
+--unlock`; see [headless keyring](headless-keyring.md). Each headless host
+gets its own file and password; sharing one file would let any recipient
+decrypt every host's credential. Changing the SOPS value without changing the
+keyring password prevents the existing keyring from unlocking.
 
 WiFi profiles are opt-in through `modules.capabilities.wifi-profiles.enable`.
 They use a root-only environment template with NetworkManager system

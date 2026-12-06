@@ -13,7 +13,7 @@
   };
 
   # Headless Secret Service for Orca's Antigravity account vault. The
-  # matching NixOS capability declares secrets/keyring.yaml; this pack runs
+  # matching NixOS capability declares secrets/keyring/picobox.yaml; this pack runs
   # the user service that unlocks it at boot.
   packs.headless-keyring.enable = true;
 

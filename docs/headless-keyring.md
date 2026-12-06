@@ -15,15 +15,17 @@ can use the unlocked collection; the password is not per application.
 
 | Piece | Location |
 |---|---|
-| SOPS secret | `secrets/keyring.yaml` → `/run/secrets/keyring_pass` |
+| SOPS secret | `secrets/keyring/<host>.yaml` → `/run/secrets/keyring_pass` |
 | NixOS capability | [headless-keyring.nix](../modules/nixos/capabilities/headless-keyring.nix) |
 | Home Manager pack | [headless-keyring.nix](../home/packs/headless-keyring.nix) |
 | Service | `headless-keyring.service` (systemd user) |
 | Orca ordering | `orca-serve.service` `Wants` / `After` in [orca.nix](../home/packs/ai/orca.nix) |
 | Enablement | `modules.capabilities.headless-keyring.enable` and `packs.headless-keyring.enable` on picobox |
 
-`secrets/keyring.yaml` has its own creation rule in `.sops.yaml` with the
-editor, recovery, and picobox host keys as recipients.
+Each `secrets/keyring/<host>.yaml` has its own creation rule in `.sops.yaml`
+with the editor, recovery, and that host's key as recipients. One file per
+host: the password is host-local, so sharing a rule would let any recipient
+decrypt every host's credential and couple their rotations.
 
 ## Runtime
 
@@ -55,12 +57,25 @@ file remains available for recovery.
 
 ## Enabling another host
 
-1. Add the host's age public key to the `secrets/keyring.yaml` rule in
-   `.sops.yaml`.
-2. Run `sops updatekeys secrets/keyring.yaml`.
-3. enable `modules.capabilities.headless-keyring` in the host's NixOS
+1. Add a creation rule for `secrets/keyring/<host>.yaml` carrying the
+   editor, recovery, and that host's age public key, then create the file
+   with `sops secrets/keyring/<host>.yaml` and add `keyring_pass` generated
+   with `openssl rand -base64 32`.
+2. Enable `modules.capabilities.headless-keyring` in the host's NixOS
    configuration and `packs.headless-keyring` in its Home Manager entry.
-4. Deploy, then verify the unit and collection as below.
+   The capability defaults `sopsFile` to
+   `secrets/keyring/<networking.hostName>.yaml`; override it if the names
+   differ.
+3. Deploy, then verify the unit and collection as below.
+
+Do not add the new host to another host's keyring rule. `sops updatekeys` is
+only needed when recipients change on an existing file, not when creating a
+new per-host file.
+
+The pack refuses to build when the host already enables
+`services.gnome.gnome-keyring` (the desktop PAM keyring); enable only one
+Secret Service provider. The service uses `--replace`, so a second daemon
+would steal `org.freedesktop.secrets` from the desktop session.
 
 The keyring is per user, not system-wide. Root services, other users, and
 processes outside the user manager's D-Bus session cannot use it.
@@ -72,8 +87,9 @@ The SOPS value must match the password that encrypted
 
 To rotate the password on an existing keyring, change the keyring password
 first with a keyring tool while the daemon is running, then update
-`secrets/keyring.yaml` and restart `headless-keyring.service`. Changing the
-SOPS value first makes the existing keyring impossible to unlock.
+`secrets/keyring/<host>.yaml` and restart `headless-keyring.service`.
+Changing the SOPS value first makes the existing keyring impossible to
+unlock.
 
 If the password is lost, delete `~/.local/share/keyrings` and restart the
 service; the daemon creates a fresh keyring with the current SOPS password.
@@ -111,6 +127,7 @@ The `Locked` call must return `<false>`, and the Orca journal should contain
 Disable `packs.headless-keyring` and
 `modules.capabilities.headless-keyring`, remove the Secret Service ordering
 from `orca-serve`, then deploy. Orca returns to refusing Antigravity account
-changes without writing plaintext. Remove `secrets/keyring.yaml` and its
-creation rule only after any saved Orca accounts have been deleted; deleting
-the keyring file alone makes that vault unrecoverable.
+changes without writing plaintext. Remove the host's
+`secrets/keyring/<host>.yaml` and its creation rule only after any saved Orca
+accounts have been deleted; deleting the keyring file alone makes that vault
+unrecoverable.

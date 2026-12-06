@@ -6,13 +6,16 @@
 # 1Password), or a host's /etc/ssh/ssh_host_ed25519_key.
 #
 # `secrets/ssh-identity.yaml`, `secrets/wifi.yaml`, `secrets/nixbuild.yaml`
-# and `secrets/keyring.yaml` have dedicated rules. Do not add hosts to the
-# generic rule just because they need one of those files.
+# and each `secrets/keyring/<host>.yaml` have dedicated rules. Do not add
+# hosts to the generic rule just because they need one of those files.
 #
 # Add a new host:
 #   1. SSH into the host: `ssh-to-age -i /etc/ssh/ssh_host_ed25519_key.pub`
 #   2. Append the age pubkey under the rule for the files it must decrypt
 #   3. `sops updatekeys <file>` for each file that rule matches
+#   4. A headless host that needs a Secret Service gets its own
+#      secrets/keyring/<host>.yaml and rule; never share another host's
+#      keyring password. See docs/headless-keyring.md.
 #
 # Edit a secrets file: `sops secrets/<name>.yaml` (needs editor key).
 # See docs/secrets.md for the full workflow.
@@ -57,9 +60,11 @@ creation_rules:
       # picobox (host key).
       - age14pkjnp35gsl6v5g80jwzgsmksz4qlss4rfzu6z5x7aurgaaf69lsx2jeaw
 
-  # Password that unlocks picobox's login keyring at boot. It is consumed
-  # by the headless-keyring capability and pack; no desktop host needs it.
-  - path_regex: secrets/keyring\.yaml$
+  # Password that unlocks picobox's login keyring at boot. One file per
+  # headless host: a new host gets its own rule and file, not a place in
+  # this rule. Consumed by the headless-keyring capability and pack; no
+  # desktop host needs it.
+  - path_regex: secrets/keyring/picobox\.yaml$
     age:
       # Editor key (daily use — age-keygen, ~/.config/sops/age/keys.txt).
       - age1kf6vrxsmudkel2tth5mjx8x4wcan7p4ypwjehme7pregkpgmfs6q9nv28q
