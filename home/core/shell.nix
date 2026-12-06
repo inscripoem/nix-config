@@ -126,7 +126,9 @@ in
   # programs.zsh.autosuggestion: that option's `strategy` only accepts the
   # three built-in strategies and rejects "atuin", which would keep forcing
   # the integration into scattered mkBefore/mkAfter hacks.
-  home.packages = [ pkgs.zsh-autosuggestions ];
+  # trash-cli below joins this list: the FreeDesktop CLI counterpart to
+  # yazi's built-in trash (trash-put/-list/-restore/-empty), Linux-only.
+  home.packages = [ pkgs.zsh-autosuggestions ] ++ lib.optionals (!isDarwin) [ pkgs.trash-cli ];
 
   programs.zsh = {
     enable = true;
