@@ -21,10 +21,28 @@
     (_final: prev: {
       # nixpkgs-qq is a separate nixpkgs evaluation and does not inherit the
       # system's allowUnfree, so it is set explicitly here.
-      qq = (import inputs.nixpkgs-qq {
-        localSystem = prev.stdenv.hostPlatform.system;
-        config.allowUnfree = true;
-      }).qq;
+      qq =
+        let
+          pinned = (import inputs.nixpkgs-qq {
+            localSystem = prev.stdenv.hostPlatform.system;
+            config.allowUnfree = true;
+          }).qq;
+        in
+        if pinned.version == "3.2.32-2026-08-12" then
+          pinned.overrideAttrs (old: {
+            # Tencent removed this version from its CDN. The archive serves
+            # the same release; retain the original nixpkgs hash so Nix
+            # rejects any different bytes. New QQ versions use their own src.
+            src = prev.fetchurl {
+              inherit (old.src) name;
+              urls = [
+                "https://github.com/Rodert/qq-versions/releases/download/qq-packages-20260813-1d08f1d4/${old.src.name}"
+              ] ++ old.src.urls;
+              hash = old.src.outputHash;
+            };
+          })
+        else
+          pinned;
     })
     # brings pkgs.linuxqq-wayland-fix, callPackage'd from our nixpkgs
     inputs.linuxqq-wayland-fix.overlays.default

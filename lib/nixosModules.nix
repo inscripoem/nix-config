@@ -22,6 +22,21 @@ let
 
   # Optional NixOS config block from extraConfig (e.g. capability toggles).
   extraConfigModule = if spec ? extraConfig then [ spec.extraConfig ] else [ ];
+
+  originalNixpkgs = lock:
+    lock.nodes.${lock.nodes.root.inputs.nixpkgs}.original;
+  isNixosUnstable = original:
+    original.type == "github"
+    && builtins.elem original.owner [ "NixOS" "nixos" ]
+    && original.repo == "nixpkgs"
+    && (original.ref or null) == "nixos-unstable";
+  localLock = builtins.fromJSON (builtins.readFile ../flake.lock);
+  aaglLock = builtins.fromJSON (builtins.readFile "${inputs.aagl}/flake.lock");
+  aaglUsesTestedUnstable =
+    isNixosUnstable (originalNixpkgs localLock)
+    && isNixosUnstable (originalNixpkgs aaglLock)
+    && inputs.aagl.inputs.nixpkgs.outPath == inputs.nixpkgs.outPath
+    && inputs.nixpkgs.lib.trivial.release == "27.05";
 in
   classModules
   ++ [
@@ -32,6 +47,12 @@ in
     inputs.nix-flatpak.nixosModules.nix-flatpak
     inputs.aagl.nixosModules.default
     inputs.home-manager.nixosModules.home-manager
+    ({ lib, ... }: {
+      # AAGL's main branch builds against nixos-unstable in its own flake
+      # and CI, but its release check still says 26.11. Keep that check
+      # enabled unless both flakes use the tested branch and release above.
+      aagl.enableNixpkgsReleaseBranchCheck = lib.mkIf aaglUsesTestedUnstable false;
+    })
     {
       nixpkgs.overlays = [
         (import ../pkgs)

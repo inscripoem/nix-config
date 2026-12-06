@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Update workbuddy, cc-switch, magpie, siyuan, ww-manager, notion-electron,
 # zcode-cli, hermes, dsh, dsh-orca-hooks and ene-fanctl to their latest
-# upstream versions, and align the qq version pin with the linuxqq-wayland-fix
-# input. `dsh` also moves the pinned deepseek-harness flake input, gated on the
+# upstream versions, and update linuxqq-wayland-fix with its tested QQ pin.
+# `dsh` also moves the pinned deepseek-harness flake input, gated on the
 # upstream TUI's peer range and a turn smoke test.
 # Usage:
 #   ./update-versions.sh [--dry-run] [--only=<names>] [--verbose]
@@ -919,17 +919,16 @@ if should_update "ene-fanctl"; then
   fi
 fi
 
-# ── qq (pinned nixpkgs input) ────────────────────────────────────────
-# qq is pinned (overlay in modules/nixos/desktop/qq-wayland-fix.nix) to
-# the nixpkgs rev that linuxqq-wayland-fix tests against, read from the
-# fix's own flake.lock. This entry aligns the pin with the fix version
-# already recorded in flake.lock; the linuxqq-wayland-fix input itself
-# is never touched here (it rides the regular flake update).
+# ── qq (linuxqq-wayland-fix and its pinned nixpkgs input) ─────────────
+# Track the newest stable fix tag, resolving annotated tags to commits.
+# Keep QQ at the nixpkgs revision tested by that fix, and update both
+# flake inputs together. A manually pinned, untagged fix is left alone.
 
 if should_update "qq"; then
   status_begin "qq"
   flake_nix="$REPO_ROOT/flake.nix"
   flake_lock="$REPO_ROOT/flake.lock"
+  fix_url="https://github.com/SHORiN-KiWATA/linuxqq-wayland-fix.git"
 
   # qq version shipped by an nixpkgs rev (x86_64-linux entry of sources.nix).
   qq_version_at() {
@@ -942,53 +941,80 @@ if should_update "qq"; then
     die "could not read the nixpkgs-qq rev from flake.nix."
   fi
 
-  fix_rev=$(jq -r '.nodes["linuxqq-wayland-fix"].locked.rev // empty' "$flake_lock")
-  if [[ -z "$fix_rev" ]]; then
-    die "linuxqq-wayland-fix is missing from flake.lock." \
-      "Run: nix flake lock   (adds missing lock entries)"
+  fix_current=$(grep -oP 'linuxqq-wayland-fix\.url = "github:SHORiN-KiWATA/linuxqq-wayland-fix/\K[0-9a-f]{40}' "$flake_nix" || true)
+  fix_locked=$(jq -r '.nodes["linuxqq-wayland-fix"].locked.rev // empty' "$flake_lock")
+  if [[ -z "$fix_current" || "$fix_current" != "$fix_locked" ]]; then
+    die "linuxqq-wayland-fix pins in flake.nix and flake.lock do not match."
   fi
 
-  target_rev=$(curl -sf --max-time 30 "https://raw.githubusercontent.com/SHORiN-KiWATA/linuxqq-wayland-fix/${fix_rev}/flake.lock" |
-    jq -r '.nodes.nixpkgs.locked.rev // empty' || true)
-  if [[ -z "$target_rev" ]]; then
-    die "could not read the nixpkgs rev from linuxqq-wayland-fix's flake.lock (fix rev ${fix_rev:0:7}). Upstream layout changed?"
+  fix_refs=$(git ls-remote --tags "$fix_url") || die "could not list linuxqq-wayland-fix tags."
+  fix_target_tag=$(printf '%s\n' "$fix_refs" |
+    awk '$2 ~ /^refs\/tags\/v[0-9]+\.[0-9]+\.[0-9]+$/ { sub(/^refs\/tags\//, "", $2); print $2 }' |
+    sort -V | tail -1)
+  if [[ -z "$fix_target_tag" ]]; then
+    die "could not find a stable linuxqq-wayland-fix tag."
   fi
-
-  qq_current=$(qq_version_at "$current_rev")
-  qq_target=$(qq_version_at "$target_rev")
-  if [[ -z "$qq_current" || -z "$qq_target" ]]; then
-    die "could not read qq versions from nixpkgs sources.nix" \
-      "(pin ${current_rev:0:7}, target ${target_rev:0:7})."
+  fix_target=$(printf '%s\n' "$fix_refs" | awk -v tag="refs/tags/$fix_target_tag" '
+    $2 == tag { direct = $1 }
+    $2 == tag "^{}" { peeled = $1 }
+    END { print peeled ? peeled : direct }
+  ')
+  fix_current_tag=$(printf '%s\n' "$fix_refs" | awk -v rev="$fix_current" '
+    $1 == rev {
+      sub(/\^\{\}$/, "", $2)
+      if ($2 ~ /^refs\/tags\/v[0-9]+\.[0-9]+\.[0-9]+$/) {
+        sub(/^refs\/tags\//, "", $2)
+        print $2
+      }
+    }
+  ' | sort -V | tail -1)
+  if [[ ! "$fix_target" =~ ^[0-9a-f]{40}$ ]]; then
+    die "could not resolve linuxqq-wayland-fix $fix_target_tag to a commit."
   fi
-
-  vnote "current : $qq_current @ ${current_rev:0:7}"
-  vnote "target  : $qq_target @ ${target_rev:0:7}"
-
-  # Version gate: follow the fix's qq version, and refuse to downgrade so
-  # a lagging upstream pin cannot roll back a manual bump.
-  skip_qq=false
-  if [[ "$qq_target" == "$qq_current" ]]; then
-    pkg_up "qq" "$qq_current"
+  if [[ "$fix_current" != "$fix_target" && -z "$fix_current_tag" ]]; then
+    pkg_skip "qq" "current fix commit is not a stable tag; leaving the manual pin unchanged"
   else
-    older=$(printf '%s\n%s\n' "$qq_target" "$qq_current" | sort -V | head -1)
-    if [[ "$older" == "$qq_target" ]]; then
-      pkg_skip "qq" "fix currently pins qq $qq_target, older than local $qq_current"
-      skip_qq=true
+    target_rev=$(curl -sf --max-time 30 "https://raw.githubusercontent.com/SHORiN-KiWATA/linuxqq-wayland-fix/${fix_target}/flake.lock" |
+    jq -r '.nodes.nixpkgs.locked.rev // empty' || true)
+    if [[ -z "$target_rev" ]]; then
+      die "could not read the nixpkgs rev from linuxqq-wayland-fix's flake.lock (fix rev ${fix_target:0:7}). Upstream layout changed?"
     fi
-  fi
 
-  if [[ "$skip_qq" == true ]]; then
-    :
-  elif [[ "$qq_target" != "$qq_current" && "$DRY_RUN" == false ]]; then
-    pkg_bump "qq" "$qq_current → $qq_target"
-    note "repinning nixpkgs-qq (${current_rev:0:7} → ${target_rev:0:7}) ..."
-    sed -i "s|nixpkgs-qq.url = \"github:NixOS/nixpkgs/${current_rev}\"|nixpkgs-qq.url = \"github:NixOS/nixpkgs/${target_rev}\"|" "$flake_nix"
-    # Positional input form: `flake lock --update-input` is deprecated.
-    # The pin URL targets a fixed rev, so "update" re-resolves to exactly
-    # that rev — no risk of picking up a newer nixpkgs.
-    nix --extra-experimental-features 'nix-command flakes' flake update --flake "$REPO_ROOT" nixpkgs-qq
-  elif [[ "$qq_target" != "$qq_current" ]]; then
-    pkg_dry "qq" "$qq_current → $qq_target"
+    qq_current=$(qq_version_at "$current_rev")
+    qq_target=$(qq_version_at "$target_rev")
+    if [[ -z "$qq_current" || -z "$qq_target" ]]; then
+      die "could not read qq versions from nixpkgs sources.nix" \
+        "(pin ${current_rev:0:7}, target ${target_rev:0:7})."
+    fi
+
+    vnote "fix     : ${fix_current_tag:-$fix_current} → $fix_target_tag"
+    vnote "current : $qq_current @ ${current_rev:0:7}"
+    vnote "target  : $qq_target @ ${target_rev:0:7}"
+
+    # Never advance the fix while leaving it paired with a different QQ.
+    older=$(printf '%s\n%s\n' "$qq_target" "$qq_current" | sort -V | head -1)
+    if [[ "$qq_target" != "$qq_current" && "$older" == "$qq_target" ]]; then
+      pkg_skip "qq" "fix pins qq $qq_target, older than local $qq_current"
+    elif [[ "$fix_current" == "$fix_target" && "$current_rev" == "$target_rev" ]]; then
+      pkg_up "qq" "$fix_target_tag / $qq_current"
+    elif [[ "$DRY_RUN" == true ]]; then
+      pkg_dry "qq" "${fix_current_tag:-$fix_current} → $fix_target_tag; qq $qq_current → $qq_target"
+    else
+      pkg_bump "qq" "${fix_current_tag:-$fix_current} → $fix_target_tag; qq $qq_current → $qq_target"
+      qq_tmp=$(mktemp -d "${TMPDIR:-/tmp}/qq-pin.XXXXXX")
+      cp "$flake_nix" "$flake_lock" "$qq_tmp/"
+      if ! {
+        sed -i "s|linuxqq-wayland-fix.url = \"github:SHORiN-KiWATA/linuxqq-wayland-fix/${fix_current}\"|linuxqq-wayland-fix.url = \"github:SHORiN-KiWATA/linuxqq-wayland-fix/${fix_target}\"|; s|# Pinned to v[0-9.]* (commit);|# Pinned to ${fix_target_tag} (commit);|" "$flake_nix" &&
+        sed -i "s|nixpkgs-qq.url = \"github:NixOS/nixpkgs/${current_rev}\"|nixpkgs-qq.url = \"github:NixOS/nixpkgs/${target_rev}\"|" "$flake_nix" &&
+        nix --extra-experimental-features 'nix-command flakes' flake update --flake "$REPO_ROOT" linuxqq-wayland-fix nixpkgs-qq
+      }; then
+        cp "$qq_tmp/flake.nix" "$flake_nix"
+        cp "$qq_tmp/flake.lock" "$flake_lock"
+        rm -rf "$qq_tmp"
+        die "failed to update linuxqq-wayland-fix and nixpkgs-qq; pins restored."
+      fi
+      rm -rf "$qq_tmp"
+    fi
   fi
 fi
 

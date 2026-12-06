@@ -38,7 +38,7 @@
 
   environment.systemPackages = with pkgs; [
     libva-utils
-    nvtopPackages.amd
+    nvtop
     radeontop
   ];
 

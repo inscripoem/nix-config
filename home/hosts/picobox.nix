@@ -13,6 +13,7 @@
   };
 
   packs.toolchain.enable = true;
+  home.sessionVariables.CARGO_BUILD_JOBS = "2";
 
   # OneDrive sync (abraunegg client, monitor-mode user service). The
   # headless box authorises through the device-code flow once; linger is

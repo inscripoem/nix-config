@@ -17,7 +17,7 @@ NVIDIA profiles remain available for hardware comparison.
 | User Sunshine `capture=wlr` | Capture through niri's `wlr-screencopy` support without an XDG Portal approval |
 | Greeter Sunshine `capture=wlr` | Capture the pre-login greeter through `dms-greeter`'s niri Wayland socket |
 
-The host installs `libva-utils`, `nvtopPackages.amd`, and `radeontop`.
+The host installs `libva-utils`, `nvtop`, and `radeontop`.
 Redistributable firmware is enabled at the host level. Sunshine's KMS capture
 on this host failed with `EGL_BAD_MATCH (0x3009)` while importing the scanout
 DMA-BUF, so both the user and pre-login greeter services use wlr-screencopy.

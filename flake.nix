@@ -43,6 +43,12 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
+    # Upstream's userscan package recipe; updated with `nix flake update`.
+    fc-userscan-src = {
+      url = "tarball+https://codeload.github.com/flyingcircusio/fc-nixos/tar.gz/refs/heads/fc-26.11-dev";
+      flake = false;
+    };
+
     # AI coding agents (claude-code, codex, opencode, antigravity-cli, rtk, ...).
     # Intentionally NOT following our nixpkgs: upstream pins its own
     # nixpkgs-unstable to guarantee binary-cache hits via cache.numtide.com.
@@ -157,7 +163,7 @@
     impermanence.url = "github:nix-community/impermanence";
 
     # nix-flatpak - declarative Flatpak package management
-    nix-flatpak.url = "github:gmodena/nix-flatpak/v0.7.0";
+    nix-flatpak.url = "github:gmodena/nix-flatpak/v0.8.0";
 
     # anime game launchers (原神/星铁/绝区零)
     aagl = {
@@ -179,10 +185,10 @@
     # Intentionally NOT following our nixpkgs: its own pin is irrelevant
     # (the module callPackages from our pkgs), and keeping it lets
     # update-versions.sh read the rev the fix currently tests against.
-    # Pinned to v0.2.19 (commit); bump via scripts/update-versions.sh --only=qq.
-    # NOTE: pin the commit, not the tag ref — v0.2.19 is an annotated tag,
-    # and its tag object sha is invisible to raw.githubusercontent.com.
-    linuxqq-wayland-fix.url = "github:SHORiN-KiWATA/linuxqq-wayland-fix/01bdc033f9b893847e7c3c4a7a8f9ce1e1143947";
+    # Pinned to v0.2.24 (commit); bump via scripts/update-versions.sh --only=qq.
+    # Pin the commit, not the tag ref: annotated tag object hashes are
+    # invisible to raw.githubusercontent.com.
+    linuxqq-wayland-fix.url = "github:SHORiN-KiWATA/linuxqq-wayland-fix/c04b4ea7bed6ee9c9a4d03ca018c7e6c27f87000";
 
     # qq pinned to the nixpkgs rev that linuxqq-wayland-fix tests against
     # (the nixpkgs rev in its own flake.lock), so the injected fixes never

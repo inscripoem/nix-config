@@ -3,9 +3,10 @@ r"""Regex-based patcher for orca (Linux), five semantic edits.
 
 Upstream gates every piece of tray plumbing on win32/darwin, so the Linux
 build quits outright on window close, and there is no headless/silent
-boot path. This script makes five edits across two targets:
+boot path. This script makes five semantic edits across the tray and main
+window code:
 
-  app.asar.unpacked/out/main/chunks/system-tray-*.js (plain JS, in place):
+  The tray chunk is unpacked in 1.4.283 and stored in app.asar in 1.4.290:
   1. Tray creation gate (platform!==`win32`&&platform!==`darwin`
      -> win32 becomes linux). On Linux the tray is then created through
      the exact code Windows uses (bundled icon + context menu Open
@@ -13,7 +14,8 @@ boot path. This script makes five edits across two targets:
      not taken.
   2. Tray click/tooltip gate: upstream keeps this on win32 even after tray
      creation, so the Linux SNI item would have no tooltip and no click
-     handler. Un-gating it to linux makes a single left-click on the DMS
+     handler. In 1.4.290 the tooltip and click gates are separate. Un-gating
+     both to linux makes a single left-click on the DMS
      tray icon call Activate -> Electron's Tray click event -> onOpen,
      restoring the hidden window. The tooltip text is "Orca"; Electron's
      appindicator backend does not surface it as the SNI Title property,
@@ -78,15 +80,14 @@ What still breaks the build: upstream refactoring one of the five sites
 themselves — which fails loudly with a context dump rather than
 silently shipping a close-quits-on-Linux regression.
 
-Target discovery: the tray implementation moved out of the main bundle
-into the unpacked chunk in 1.4.283, so patches 1 and 2 locate the single
-system-tray-*.js next to the asar instead of scanning archive entries.
-Its win32->linux swaps are byte-neutral, so that file is rewritten in
-place; the asar is re-laid out separately (every stored file's bytes
-kept verbatim, all header offsets/sizes and the pickle framing
-recomputed, "unpacked" entries untouched). Electron only enforces asar
-integrity hashes on macOS/Windows (the EmbeddedAsarIntegrityValidation
-fuse is 0 in this binary), so no fuse handling is needed on Linux.
+Target discovery: 1.4.283 places the tray implementation in an unpacked
+system-tray-*.js, while 1.4.290 stores it in an asar startup chunk. The
+unpacked file's win32->linux swaps are byte-neutral and written in place;
+the asar is re-laid out after its edits (other stored files' bytes kept
+verbatim, all header offsets/sizes and the pickle framing recomputed,
+"unpacked" entries untouched). Electron only enforces asar integrity
+hashes on macOS/Windows (the EmbeddedAsarIntegrityValidation fuse is 0 in
+this binary), so no fuse handling is needed on Linux.
 
 Version bumps ride the llm-agents flake input (see home/packs/ai/orca.nix);
 there is no update-versions.sh section (same exemption class as the
@@ -120,6 +121,22 @@ TRAY_PATCHES = [
     (
         "tray-click-tooltip-gate",
         rb"process\.platform===`win32`\?\(" + ID + rb"\.setToolTip\(" + ID + rb"\(\)\)",
+        lambda m: m.group(0).replace(b"win32", b"linux"),
+    ),
+]
+
+# In 1.4.290 the tray chunk is stored in the archive and its tooltip and
+# click platform checks are separate. The creation gate is unchanged.
+ASAR_TRAY_PATCHES = [
+    TRAY_PATCHES[0],
+    (
+        "tray-tooltip-gate",
+        rb"process\.platform===`win32`\?" + ID + rb"\.setToolTip\(" + ID + rb"\(\)\):" + ID + rb"\(\)",
+        lambda m: m.group(0).replace(b"win32", b"linux"),
+    ),
+    (
+        "tray-click-gate",
+        rb"process\.platform===`win32`\?" + ID + rb"\.on\(`click`," + ID + rb"\(\(\)=>" + ID + rb"\.onOpen\(\)\)\):" + ID + rb"\(!0\)",
         lambda m: m.group(0).replace(b"win32", b"linux"),
     ),
 ]
@@ -167,9 +184,9 @@ def find_tray_chunk(asar):
         "system-tray-*.js",
     )
     matches = sorted(glob.glob(pattern))
-    if len(matches) != 1:
-        fail(f"expected exactly one system-tray chunk matching {pattern}, found {len(matches)}")
-    return matches[0]
+    if len(matches) > 1:
+        fail(f"expected at most one system-tray chunk matching {pattern}, found {len(matches)}")
+    return matches[0] if matches else None
 
 
 def apply_tray_patches(path):
@@ -204,7 +221,7 @@ def apply_tray_patches(path):
 def main():
     asar = sys.argv[1]
     tray = find_tray_chunk(asar)
-    tray_applied = apply_tray_patches(tray)
+    tray_applied = apply_tray_patches(tray) if tray else []
 
     with open(asar, "rb") as fh:
         data = fh.read()
@@ -257,7 +274,8 @@ def main():
     # or duplicates a site fails loudly with its context instead of
     # silently skipping or corrupting a second match.
     applied = list(tray_applied)
-    for name, pattern, repl in ASAR_PATCHES:
+    patches = ASAR_PATCHES if tray else ASAR_TRAY_PATCHES + ASAR_PATCHES
+    for name, pattern, repl in patches:
         hits = []
         for rec in recs:
             for m in re.finditer(pattern, rec[3]):
@@ -309,8 +327,9 @@ def main():
 
     with open(asar, "wb") as fh:
         fh.write(blob)
+    targets = f"{asar} and {tray}" if tray else asar
     print(
-        f"orca patch: applied {', '.join(applied)} to {asar} and {tray} "
+        f"orca patch: applied {', '.join(applied)} to {targets} "
         f"(archive re-laid out, {len(data)} -> {len(blob)} bytes)"
     )
 

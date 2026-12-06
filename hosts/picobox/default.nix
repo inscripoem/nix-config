@@ -1,9 +1,8 @@
 # Headless development box: Intel NUC8i5BEHS (i5-8260U, 16 GB).
 #
-# Disk layout lives in disk-config.nix (disko). This file owns the
-# firmware-facing settings and the host-local network policy; everything
-# else comes from the shared base modules, so do not restate users, SSH,
-# networking or i18n here.
+# Disk layout lives in disk-config.nix (disko). This file owns firmware-facing
+# settings and host-local policy; shared base modules provide users, SSH,
+# networking defaults and i18n.
 { ... }:
 
 {
@@ -18,6 +17,10 @@
   boot.loader.efi.canTouchEfiVariables = true;
 
   hardware.enableRedistributableFirmware = true;
+
+  # Limit default build load on this always-on host.
+  nix.settings.max-jobs = 1;
+  nix.settings.cores = 2;
 
   # Reachability is decided by the firewall, not the bind address: every
   # service here listens on all interfaces so a tailscale restart cannot

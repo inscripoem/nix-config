@@ -24,7 +24,7 @@ host-level mitigation params were removed in the same pass. See
 current test state.
 
 The host enables redistributable firmware. The profile installs
-`nvtopPackages.intel`. Recheck kernel support and actual initialization logs
+`nvtop`. Recheck kernel support and actual initialization logs
 before re-adding GuC/HuC or PCIe power settings.
 
 See [idle hangs](hard-hang-cstate.md) and

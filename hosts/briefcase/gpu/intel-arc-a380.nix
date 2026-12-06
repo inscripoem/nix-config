@@ -45,7 +45,7 @@
 
     # Resizable BAR comes from the board firmware natively since the B760M
     # swap (BIOS H7.8G; GPU BAR verified at 8G) — no ReBarState needed.
-    environment.systemPackages = with pkgs; [ nvtopPackages.intel ];
+    environment.systemPackages = with pkgs; [ nvtop ];
 
     # Allow intel_gpu_top to run without root for GPU monitoring.
     hardware.intel-gpu-tools.enable = true;

@@ -1,5 +1,5 @@
-# Linux-patched build of orca from the llm-agents input: close-to-tray,
-# silent-start env gate, an ORCA_SILENT_START wrapper twin of bin/orca-ide
+# Linux build of orca from the llm-agents input, with optional close-to-tray
+# and silent-start patches, an ORCA_SILENT_START wrapper twin of bin/orca-ide
 # for XDG autostart, the matching autostart desktop template, and a
 # Wayland IME flag wrapper of bin/orca-ide (fcitx5-vinput#464).
 #
@@ -14,7 +14,8 @@
 # GNOME/KDE-like desktops, so on niri it would otherwise fall back to
 # basic_text even with an unlocked keyring.
 #
-# The asar edits live in ./orca-patch.py: five regex patches whose anchors
+# The optional desktop asar edits live in ./orca-patch.py: five semantic
+# patches whose regex anchors
 # wildcard the minified identifiers, so routine per-release identifier
 # reshuffles don't break the build; a genuine upstream refactor of one of
 # the five sites still fails the build loudly (context dump). The archive
@@ -33,6 +34,7 @@
   glib,
   libsecret,
   passwordStore,
+  enableDesktopPatch ? true,
 }:
 if !stdenv.hostPlatform.isLinux then
   orca
@@ -40,7 +42,9 @@ else
   orca.overrideAttrs (old: {
     nativeBuildInputs = (old.nativeBuildInputs or [ ]) ++ [ python3 ];
     postInstall = (old.postInstall or "") + ''
-      python3 ${./orca-patch.py} $out/lib/Orca/resources/app.asar
+      ${lib.optionalString enableDesktopPatch ''
+        python3 ${./orca-patch.py} $out/lib/Orca/resources/app.asar
+      ''}
 
       # Autostart twin of bin/orca-ide: identical entry point plus the
       # ORCA_SILENT_START env gate consumed by the asar patch above

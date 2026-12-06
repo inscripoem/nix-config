@@ -12,6 +12,8 @@ let
   orcaPkg = pkgs.callPackage ../../../pkgs/orca.nix {
     orca = agentPkgs.orca;
     inherit passwordStore;
+    # A serve-only host does not need tray or silent-start behavior.
+    enableDesktopPatch = cfg.orca.enable;
   };
 in
 {
@@ -21,8 +23,8 @@ in
     # its own git worktree. Same "bring your own agent" model as the CLIs
     # above, so it belongs in this pack rather than desktop.editors-gui.
     # Taken from the llm-agents input (deb-based build); version bumps ride
-    # flake updates instead of update-versions.sh. The Linux build carries
-    # local asar patches (upstream gates all tray plumbing on win32/darwin):
+    # flake updates instead of update-versions.sh. The Linux desktop build
+    # carries local asar patches (upstream gates all tray plumbing on win32/darwin):
     # close-to-tray and the silent-start env gate; their regex anchors live
     # in pkgs/orca-patch.py and fail the build when an llm-agents update
     # refactors one of the patched sites.

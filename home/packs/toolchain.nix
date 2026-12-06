@@ -1,6 +1,7 @@
 { config, lib, pkgs, ... }:
 let
   cfg = config.packs.toolchain;
+  rustBuildLibraries = with pkgs; [ openssl zlib sqlite ];
 in {
   options.packs.toolchain = {
     enable = lib.mkEnableOption "language toolchain (node/python/rust) + build tools";
@@ -46,11 +47,23 @@ in {
       ]
       ++ lib.optional cfg.python.enable pkgs.uv
       ++ lib.optional cfg.rust.enable pkgs.rustup
+      ++ lib.optionals (cfg.rust.enable && pkgs.stdenv.hostPlatform.isLinux) [
+        pkgs.stdenv.cc
+        pkgs.pkg-config
+      ]
       ++ lib.optional cfg.go.enable pkgs.go
       ++ lib.optionals cfg.build.enable [
         pkgs.just
         pkgs.devenv
       ];
+
+    # Cargo and native Python packages use pkg-config to find these libraries.
+    home.sessionVariables = lib.mkIf (cfg.rust.enable && pkgs.stdenv.hostPlatform.isLinux) {
+      PKG_CONFIG_PATH = lib.concatStringsSep ":" [
+        (lib.makeSearchPathOutput "dev" "lib/pkgconfig" rustBuildLibraries)
+        (lib.makeSearchPathOutput "dev" "share/pkgconfig" rustBuildLibraries)
+      ];
+    };
 
     # cargo install puts binaries in ~/.cargo/bin; rustup expects it on PATH
     # ahead of the profile so its shims resolve to the active toolchain.

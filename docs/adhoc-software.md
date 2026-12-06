@@ -16,6 +16,52 @@ issues) in October 2026.
 | `nix-alien` | Auto-detect missing shared libraries via nix-index | Not installed; used ad hoc via `nix run` |
 | `nix-ld` | System-level loader shim for unpatched binaries | Enabled on all NixOS hosts ([nix-ld.nix](../modules/nixos/base/nix-ld.nix)) |
 
+## User-installed language tools
+
+The shared [toolchain pack](../home/packs/toolchain.nix) installs `rustup` and
+`uv`; applications installed by either tool remain in the user's home
+directory and do not need individual Nix packages. On a new machine, select a
+Rust toolchain once with `rustup default stable`, then install an application
+with `cargo install --locked <crate>`. Cargo installs its executables in
+`~/.cargo/bin`. On Linux, the pack also supplies a C compiler, `pkg-config`,
+and development metadata for OpenSSL, zlib, and SQLite. Applications requiring
+other native libraries still need those libraries in their build environment.
+The common libraries are exposed through the session-wide `PKG_CONFIG_PATH`;
+projects with different requirements should supply their own development
+environment.
+
+Use `uv tool install <package>` for Python applications; executable links go to
+`~/.local/bin`. uv prefers its own installed Python versions; on NixOS, the
+loader shim supports its prebuilt CPython binaries. Native extensions may still
+need additional libraries. A tool can request a particular version with
+`uv tool install --python 3.12 <package>`.
+
+On picobox, Cargo defaults to two parallel build jobs, and Nix uses one build
+job with two suggested cores per job. These settings reduce typical load but
+do not impose a hard CPU limit on every build process.
+
+User-installed binaries can refer to a specific `/nix/store` library or dynamic
+linker. On NixOS, the scheduled `nh-clean` service first runs `fc-userscan` on
+`~/.cargo/bin`, `~/.local/bin`, `~/.local/share/uv/tools`, `~/.bun/bin`, and
+`~/.bun/install/global` when those directories exist. The scanner registers
+references it finds as garbage-collector roots. It runs as the user, caches
+results, scans complete files, and uses low CPU and I/O priority. If it fails,
+the scheduled cleanup does not start. The service explicitly passes
+`--register`: upstream version 0.4.9 otherwise does not create roots despite
+its manual. The upstream package recipe is tracked by the `fc-userscan-src`
+flake input and updated by `nix flake update`.
+
+The scanner deliberately excludes filenames and directories matching the
+repository's credential-name rules. It does not inspect compressed archives or
+follow directories on other filesystems, so references in those locations are
+not protected. Calling `nh clean` or `nix-collect-garbage` directly also bypasses
+the scheduled service; run `sudo systemctl start userscan-tools.service` first
+when that protection is needed. A tool directory resolving outside the home
+directory causes the scan to fail. If an entire scanned directory is deleted,
+its old registered roots can remain until they are removed separately. Darwin
+does not run this NixOS service. Removing a Python interpreter used by a uv
+tool likewise breaks the tool's environment.
+
 ## comma
 
 Wraps `nix shell -c` together with the nix-index database: `, <cmd>` looks up
