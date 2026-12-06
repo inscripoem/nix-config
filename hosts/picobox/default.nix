@@ -25,14 +25,20 @@
   # Reachability is decided by the firewall, not the bind address: every
   # service here listens on all interfaces so a tailscale restart cannot
   # leave it unreachable, and these rules are the only thing that lets
-  # traffic in.
+  # traffic in. The one exception is the dsh web UI, whose CLI rejects
+  # wildcard binds — it listens on the tailscale0 IPv4 resolved at service
+  # start (see packs.ai.dsh.web.bind in home/hosts/picobox.nix), so a
+  # tailnet that re-issues a different IP needs `systemctl --user restart
+  # dsh-web`.
   #
   # Tailnet only:
   #   3426  magpie management page (the gateway itself stays on
   #         127.0.0.1:3425 and is reached through the page's proxy)
+  #   3080  dsh web UI
   #   6768  orca serve, web client and CLI
   networking.firewall.interfaces."tailscale0".allowedTCPPorts = [
     3426
+    3080
     6768
   ];
 

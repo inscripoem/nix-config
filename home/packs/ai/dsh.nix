@@ -51,7 +51,7 @@ let
   # anchored: a bundle bump that moves one fails the build rather than
   # silently shipping a tray-less app.
   dshPkg =
-    if !cfg.dsh.tray.enable then
+    if !cfg.dsh.desktop.tray.enable then
       dshUpstream
     else
       dshUpstream.overrideAttrs (old: {
@@ -71,11 +71,17 @@ let
       });
 
   # Profile seed YAML: nixpkgs writers.writeYAML emits a "%YAML 1.1"
-  # directive. pnpm 11 rejects that header in pnpm-workspace.yaml with
-  # ERR_PNPM_INVALID_WORKSPACE_CONFIGURATION, even though the package
-  # install itself succeeds. The seed generator uses writers.writeYAML for
-  # every profile YAML; strip the directive only from the workspace file,
-  # leaving cordis.patch.yml and home patches on the original writer.
+  # directive. Two consumers reject that header, so the seed generator's
+  # writeYAML strips it for both:
+  #   - pnpm 11 rejects it in pnpm-workspace.yaml with
+  #     ERR_PNPM_INVALID_WORKSPACE_CONFIGURATION (the leading "---" it leaves
+  #     behind is dropped too);
+  #   - magpie's textual cordis.patch.yml parser (yetone/magpie
+  #     internal/agent/dsh.go, dshParse) refuses any non-entry line before
+  #     the list, so every profile/home patch must open with "---" or the
+  #     entries themselves. Magpie's own writer emits no directive and dsh's
+  #     YAML reader does not require one, so stripping is lossless.
+  # Other profile YAMLs keep the original writer.
   dshWriters = pkgs.writers // {
     writeYAML = name: value:
       if name == "dsh-profile-pnpm-workspace.yaml" then
@@ -83,6 +89,11 @@ let
           cp ${pkgs.writers.writeYAML name value} $out
           sed -i '/^%YAML /d' $out
           sed -i '1{/^---$/d}' $out
+        ''
+      else if builtins.match ".*cordis.patch.yml" name != null then
+        pkgs.runCommand name { nativeBuildInputs = [ pkgs.gnused ]; } ''
+          cp ${pkgs.writers.writeYAML name value} $out
+          sed -i '/^%YAML /d' $out
         ''
       else
         pkgs.writers.writeYAML name value;
@@ -103,33 +114,57 @@ let
 
   # The web API's Host/Origin fence must admit the MagicDNS authority that
   # Tailscale Serve forwards, but that name is machine/user state and must
-  # not be recorded in the repo. Resolve it at service start and pass it to
-  # the dsh web command.
-  dshWebEntry = pkgs.writeShellScript "dsh-web-entry" ''
-    set -eu
-    host=
-    i=0
-    while [ "$i" -lt 30 ]; do
-      host=$(${pkgs.tailscale}/bin/tailscale status --json 2>/dev/null \
-        | ${pkgs.jq}/bin/jq -r '.Self.DNSName // empty' 2>/dev/null \
-        | ${pkgs.gnused}/bin/sed 's/\.$//')
-      if [ -n "$host" ]; then
-        break
+  # not be recorded in the repo. Resolve it — and the tailscale0 interface
+  # IPv4 — at service start and pass them to the dsh web command. The fence
+  # matches port-less trustedHosts entries on any port; the listener's own
+  # bind literal is admitted on any port without declaration. Upstream
+  # rejects wildcard bind addresses, so tailscale bind mode listens on the
+  # resolved interface IPv4. Resolution retries for 60s, and the unit's
+  # Restart=on-failure keeps retrying across tailscale restarts; a tailnet
+  # that re-issues a different IPv4 while the unit stays up needs a manual
+  # `systemctl --user restart dsh-web`.
+  dshWebEntry =
+    let
+      hostArg =
+        if cfg.dsh.web.bind == "tailscale"
+        then ''"$ip"''
+        else config.services.dsh.listenAddress;
+    in
+    pkgs.writeShellScript "dsh-web-entry" ''
+      set -eu
+      host=
+      ip=
+      i=0
+      while [ "$i" -lt 30 ]; do
+        status=$(${pkgs.tailscale}/bin/tailscale status --json 2>/dev/null || true)
+        if [ -z "$host" ]; then
+          host=$(printf '%s' "$status" | ${pkgs.jq}/bin/jq -r '.Self.DNSName // empty' 2>/dev/null \
+            | ${pkgs.gnused}/bin/sed 's/\.$//')
+        fi
+        if [ -z "$ip" ]; then
+          ip=$(printf '%s' "$status" | ${pkgs.jq}/bin/jq -r '.Self.TailscaleIPs[0] // empty' 2>/dev/null)
+        fi
+        if [ -n "$host" ] && [ -n "$ip" ]; then
+          break
+        fi
+        i=$((i + 1))
+        ${pkgs.coreutils}/bin/sleep 2
+      done
+      if [ -z "$host" ]; then
+        echo "dsh-web: Tailscale MagicDNS name unavailable" >&2
+        exit 1
       fi
-      i=$((i + 1))
-      ${pkgs.coreutils}/bin/sleep 2
-    done
-    if [ -z "$host" ]; then
-      echo "dsh-web: Tailscale MagicDNS name unavailable" >&2
-      exit 1
-    fi
-    exec ${lib.getExe config.services.dsh.package} \
-      --profile ${config.services.dsh.profile} \
-      --no-open \
-      --host ${config.services.dsh.listenAddress} \
-      --port ${toString config.services.dsh.port} \
-      --trusted-host "$host"
-  '';
+      if [ -z "$ip" ]; then
+        echo "dsh-web: Tailscale interface IPv4 unavailable" >&2
+        exit 1
+      fi
+      exec ${lib.getExe config.services.dsh.package} \
+        --profile ${config.services.dsh.profile} \
+        --no-open \
+        --host ${hostArg} \
+        --port ${toString config.services.dsh.port} \
+        --trusted-host "$host"
+    '';
 
   # Frozen TUI composition — kernel and TUI bundle assembled in one hoisted
   # node_modules tree, so the two-copy structure behind the live TUI crash
@@ -189,13 +224,25 @@ in
   imports = [ deepseek-harness.homeModules.default ];
 
   options.packs.ai.dsh = {
-    # Opt-in extra: DeepSeek Harness (dsh) desktop app — Electron shell over
-    # the official Harness Web UI (tray, notifications, phone pairing, PPT
-    # mode). Same "bring your own agent" family as orca/workbuddy above.
-    enable = lib.mkOption {
+    # Frozen TUI preset: bin/dsh (default profile nix-tui) plus the bin/dsh-tui
+    # wrapper Orca probes for. One unit on purpose — the preset and the bare
+    # kernel both provide bin/dsh, so they can never be installed separately.
+    tui.enable = lib.mkOption {
       type = lib.types.bool;
       default = false;
-      description = "dsh (DeepSeek Harness) desktop app, opt-in per host";
+      description = ''
+        frozen dsh TUI preset (the only PATH dsh, and the entry Orca detects);
+        pairs with packs.ai.orca
+      '';
+    };
+
+    # dsh-desktop-official Electron app — tray, notifications, phone pairing,
+    # PPT mode. Same "bring your own agent" family as orca/workbuddy. Useless
+    # on headless hosts; keep it off there to keep the Electron closure out.
+    desktop.enable = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = "dsh (DeepSeek Harness) desktop Electron app";
     };
 
     # The Linux build of the desktop app hides its window on close and, with
@@ -203,36 +250,51 @@ in
     # upstream's own tray implementation, so this is on by default; turning it
     # off falls back to the unmodified upstream package (a different store
     # path, so it rebuilds).
-    tray.enable = lib.mkOption {
+    desktop.tray.enable = lib.mkOption {
       type = lib.types.bool;
       default = true;
       description = "expose the dsh desktop tray on Linux (DBus StatusNotifierItem)";
     };
+
+    # Home Manager web service on :3080 so DSH_HOME stays ~/.dsh. The NixOS
+    # services.dsh module is not used here: it runs from /var/lib/dsh as a
+    # DynamicUser with ProtectHome=true, which cannot read ~/.dsh.
+    web.enable = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = "dsh web service (Home Manager user unit)";
+    };
+
+    # loopback: bind 127.0.0.1, front it with Tailscale Serve (briefcase).
+    # tailscale: bind the interface IPv4 resolved at service start and open
+    # the port in the host firewall (picobox). Upstream rejects wildcard
+    # bind addresses, so there is no all-interfaces option.
+    web.bind = lib.mkOption {
+      type = lib.types.enum [ "loopback" "tailscale" ];
+      default = "loopback";
+      description = "what the web service binds: the loopback literal or the resolved tailscale0 IPv4";
+    };
   };
 
   config = lib.mkMerge [
-    (lib.mkIf cfg.dsh.enable {
-      # One TUI copy, store-frozen in the preset (kernel + TUI + headless
-      # bundles share one node_modules tree). The preset's managed profile
-      # is nix-tui; the old user-state dsh-tui profile is left in place,
-      # unused.
+    # Frozen TUI preset — the only PATH dsh (bin/dsh from the preset,
+    # bin/dsh-tui from the Orca adapter). The bare kernel below is the web
+    # service's composition base and deliberately never lands in
+    # home.packages: it also provides bin/dsh and would collide.
+    (lib.mkIf cfg.dsh.tui.enable {
       home.packages = [
         dshTuiPkg
         dshTuiEntry
       ];
+    })
 
-      # Composed web service package: services.dsh.package defaults to a
-      # package composed from this bare kernel plus the declared profiles.
-      # Setting services.dsh.package explicitly would bypass that
-      # composition and serve the bare CLI without the profile bundles.
-      programs.dsh.package = dshCliPkg;
-
-      # Desktop app: keep the official Electron package with the Linux tray
-      # patch, but point it at a declared mutable nix-desktop profile. The
-      # app reads nix-profile.json, runs the profile seeder, and sets
-      # DSH_NIX_DESKTOP_PROFILE/_MODE before startup. The old app-managed
-      # desktop profile is left untouched for rollback; user plugins and
-      # settings live under ~/.dsh/profiles/nix-desktop, outside git.
+    # Desktop app: keep the official Electron package with the Linux tray
+    # patch, but point it at a declared mutable nix-desktop profile. The
+    # app reads nix-profile.json, runs the profile seeder, and sets
+    # DSH_NIX_DESKTOP_PROFILE/_MODE before startup. The old app-managed
+    # desktop profile is left untouched for rollback; user plugins and
+    # settings live under ~/.dsh/profiles/nix-desktop, outside git.
+    (lib.mkIf cfg.dsh.desktop.enable {
       programs.dsh.desktop = {
         enable = true;
         package = dshPkg;
@@ -243,17 +305,25 @@ in
         bundles = dshDesktopBundles;
         mode = "mutable";
       };
+    })
 
-      # Local web entry: a Home Manager user service so DSH_HOME stays
-      # ~/.dsh. The served profile is the mutable nix-web skeleton below;
-      # its provider settings and dshmarket installs live under
-      # ~/.dsh/profiles/nix-web, outside git. The old user-state web profile
-      # was migrated and removed. The NixOS services.dsh module is not
-      # used here: it runs from /var/lib/dsh as a DynamicUser with
-      # ProtectHome=true, which cannot read ~/.dsh. Bound to loopback;
-      # Tailscale Serve terminates TLS and forwards the MagicDNS authority;
-      # dshWebEntry discovers that authority at runtime and adds it as a
-      # trusted host without recording the address in the repo.
+    # Local web entry: a Home Manager user service so DSH_HOME stays
+    # ~/.dsh. The served profile is the mutable nix-web skeleton below;
+    # its provider settings and dshmarket installs live under
+    # ~/.dsh/profiles/nix-web, outside git. The old user-state web profile
+    # was migrated and removed. The NixOS services.dsh module is not
+    # used here: it runs from /var/lib/dsh as a DynamicUser with
+    # ProtectHome=true, which cannot read ~/.dsh. web.bind decides the
+    # listening story (see dshWebEntry): loopback leaves reachability to
+    # Tailscale Serve, tailscale to the host firewall on tailscale0.
+    #
+    # Composed web service package: services.dsh.package defaults to a
+    # package composed from this bare kernel plus the declared profiles.
+    # Setting services.dsh.package explicitly would bypass that
+    # composition and serve the bare CLI without the profile bundles.
+    (lib.mkIf cfg.dsh.web.enable {
+      programs.dsh.package = dshCliPkg;
+
       services.dsh = {
         enable = true;
         profile = "nix-web";
@@ -277,6 +347,8 @@ in
           bundles = dshWebBundles;
           mode = "mutable";
         };
+        # Loopback literal for web.bind = "loopback"; tailscale mode ignores
+        # it — dshWebEntry binds the resolved interface IPv4 instead.
         listenAddress = "127.0.0.1";
         port = 3080;
       };

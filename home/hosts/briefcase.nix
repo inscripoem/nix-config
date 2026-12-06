@@ -12,7 +12,11 @@
   packs.ai.workbuddy.enable = true;
   packs.ai.orca.enable = true;
   packs.ai.orca.autostart = true;
-  packs.ai.dsh.enable = true;
+  packs.ai.dsh = {
+    tui.enable = true;
+    desktop.enable = true;
+    web.enable = true; # web.bind defaults to "loopback" behind Tailscale Serve
+  };
   packs.ai.magpie.enable = true;
   packs.ai.cc-switch.enable = true;
   packs.creative.enable = true;

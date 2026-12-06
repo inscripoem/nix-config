@@ -47,5 +47,17 @@
     # only (see outputs/default.nix). Pairing happens at runtime with
     # `orca pair --address <host>`, so no address lives in this file.
     orca.serve.enable = true;
+
+    dsh = {
+      # Frozen TUI preset: bin/dsh and bin/dsh-tui, so Orca serve detects
+      # the dsh agent. No desktop.enable — the Electron app is useless
+      # headless and the closure stays lean.
+      tui.enable = true;
+      # Web UI for tailnet clients. Upstream rejects wildcard binds, so the
+      # service binds the tailscale0 IPv4 resolved at start (dshWebEntry);
+      # the firewall opens 3080 on tailscale0 in hosts/picobox/default.nix.
+      web.enable = true;
+      web.bind = "tailscale";
+    };
   };
 }
