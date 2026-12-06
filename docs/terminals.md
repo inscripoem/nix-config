@@ -1,16 +1,17 @@
 # Terminal stack roles and the wezterm key layer
 
-Four terminals share `home/desktop/terminals.nix`, each with a role chosen by
-constraint rather than preference. Read this before editing that file or
-touching the session strategy; the validation workflow at the end is not
-optional.
+WezTerm, Alacritty and Kitty share `home/desktop/terminals.nix`; zellij is
+configured separately in `home/tui/zellij.nix`, so TUI-only hosts get the same
+behavior. Each has a role chosen by constraint rather than preference. Read
+this before editing either file or touching the session strategy; the
+validation workflow at the end is not optional.
 
 ## 1. Role model
 
 | Terminal | Role | Why it holds the seat |
 |---|---|---|
 | WezTerm | Daily driver | The only candidate that can host the interaction layer below. Also the only one beside Kitty that implements the kitty graphics protocol, so Yazi image previews work. |
-| Zellij | Manual screen-like slot | Kept installed but out of the default spawn path. Bare `zellij` attaches to (or creates) the single session `main` (`session_name` + `attach_to_session`), detach with `Ctrl+o d`. `zellij ls` therefore only ever shows `main`. |
+| Zellij | Manual screen-like slot | Configured in `home/tui/zellij.nix`, so TUI-only hosts get the same behavior; it is not desktop-specific. Kept installed but out of the default spawn path. Bare `zellij` attaches to (or creates) the single session `main` (`session_name` + `attach_to_session`), detach with `Ctrl+o d`. `zellij ls` therefore only ever shows `main`. |
 | Alacritty | Scratch terminal | Fastest cold start and lowest footprint of the installed set; deliberately bare shell. Niri's own default binding is Alacritty for the same reason. |
 | Kitty | Graphics reference and toolbox | Reference implementation of the kitty graphics protocol (arbitrates "implementation bug vs my config" when image rendering misbehaves) and host of kittens with no WezTerm equivalent: `transfer`, `ssh` (login-shell environment and locale setup on the remote), `diff`, `broadcast`. Most kittens require Kitty as the host terminal, so the toolbox is inaccessible from WezTerm. |
 
@@ -75,7 +76,8 @@ zellij in shells; it recreates the leak.
 mean the config was accepted. All three layers must pass, in this order:
 
 1. `nix eval --no-warn-dirty .#nixosConfigurations.<host>.config.system.build.toplevel.drvPath`
-   for `briefcase` and `vm` (the `desktop` class hosts).
+   for `briefcase` and `vm` (the `desktop` class hosts). A change under
+   `home/tui/` also reaches `picobox` and `nutshell`; evaluate those too.
 2. Extract the exact artifact Home Manager will render, then headless-check
    it:
    ```
