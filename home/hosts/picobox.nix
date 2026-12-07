@@ -53,9 +53,11 @@
       # the dsh agent. No desktop.enable — the Electron app is useless
       # headless and the closure stays lean.
       tui.enable = true;
-      # Web UI for tailnet clients. Upstream rejects wildcard binds, so the
-      # service binds the tailscale0 IPv4 resolved at start (dshWebEntry);
-      # the firewall opens 3080 on tailscale0 in hosts/picobox/default.nix.
+      # Web UI for tailnet clients. The web binds loopback because
+      # dsh-pocket dials 127.0.0.1 unconditionally; web.bind = "tailscale"
+      # adds dsh-web-forward, which binds the tailscale0 IPv4 resolved at
+      # start and forwards to loopback. The firewall opens 3080 on
+      # tailscale0 in hosts/picobox/default.nix.
       web.enable = true;
       web.bind = "tailscale";
     };

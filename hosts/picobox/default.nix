@@ -25,11 +25,12 @@
   # Reachability is decided by the firewall, not the bind address: every
   # service here listens on all interfaces so a tailscale restart cannot
   # leave it unreachable, and these rules are the only thing that lets
-  # traffic in. The one exception is the dsh web UI, whose CLI rejects
-  # wildcard binds — it listens on the tailscale0 IPv4 resolved at service
-  # start (see packs.ai.dsh.web.bind in home/hosts/picobox.nix), so a
+  # traffic in. The one exception is the dsh web pair: the web service
+  # binds loopback (dsh-pocket dials 127.0.0.1 unconditionally), and the
+  # dsh-web-forward user unit listens on the tailscale0 IPv4 resolved at
+  # its start (see packs.ai.dsh.web.bind in home/hosts/picobox.nix), so a
   # tailnet that re-issues a different IP needs `systemctl --user restart
-  # dsh-web`.
+  # dsh-web-forward`.
   #
   # Tailnet only:
   #   3426  magpie management page (the gateway itself stays on

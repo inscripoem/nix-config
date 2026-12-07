@@ -116,19 +116,17 @@ let
   # Tailscale Serve forwards, but that name is machine/user state and must
   # not be recorded in the repo. Resolve it — and the tailscale0 interface
   # IPv4 — at service start and pass them to the dsh web command. The fence
-  # matches port-less trustedHosts entries on any port; the listener's own
-  # bind literal is admitted on any port without declaration. Upstream
-  # rejects wildcard bind addresses, so tailscale bind mode listens on the
-  # resolved interface IPv4. Resolution retries for 60s, and the unit's
-  # Restart=on-failure keeps retrying across tailscale restarts; a tailnet
-  # that re-issues a different IPv4 while the unit stays up needs a manual
-  # `systemctl --user restart dsh-web`.
+  # matches port-less trustedHosts entries on any port. In tailscale bind
+  # mode the web itself stays on loopback — dsh-pocket dials 127.0.0.1
+  # unconditionally and upstream accepts only one --host — so the interface
+  # IPv4 is exposed by dsh-web-forward.service and its Host no longer names
+  # the listener's bind literal: it must be trusted explicitly. Resolution
+  # retries for 60s, and the unit's Restart=on-failure keeps retrying
+  # across tailscale restarts.
   dshWebEntry =
     let
-      hostArg =
-        if cfg.dsh.web.bind == "tailscale"
-        then ''"$ip"''
-        else config.services.dsh.listenAddress;
+      extraTrustedHost =
+        if cfg.dsh.web.bind == "tailscale" then '' --trusted-host "$ip"'' else "";
     in
     pkgs.writeShellScript "dsh-web-entry" ''
       set -eu
@@ -161,10 +159,37 @@ let
       exec ${lib.getExe config.services.dsh.package} \
         --profile ${config.services.dsh.profile} \
         --no-open \
-        --host ${hostArg} \
+        --host ${config.services.dsh.listenAddress} \
         --port ${toString config.services.dsh.port} \
-        --trusted-host "$host"
+        --trusted-host "$host"${extraTrustedHost}
     '';
+
+  # tailscale bind mode: the web stays on loopback, so tailnet reachability
+  # is a socat forwarder bound to the interface IPv4 resolved at start —
+  # same 60s resolve-retry, same Restart=on-failure. A tailnet that
+  # re-issues a different IPv4 needs `systemctl --user restart
+  # dsh-web-forward`.
+  dshForwardEntry = pkgs.writeShellScript "dsh-web-forward-entry" ''
+    set -eu
+    ip=
+    i=0
+    while [ "$i" -lt 30 ]; do
+      ip=$(printf '%s' "$(${pkgs.tailscale}/bin/tailscale status --json 2>/dev/null || true)" \
+        | ${pkgs.jq}/bin/jq -r '.Self.TailscaleIPs[0] // empty' 2>/dev/null)
+      if [ -n "$ip" ]; then
+        break
+      fi
+      i=$((i + 1))
+      ${pkgs.coreutils}/bin/sleep 2
+    done
+    if [ -z "$ip" ]; then
+      echo "dsh-web-forward: Tailscale interface IPv4 unavailable" >&2
+      exit 1
+    fi
+    exec ${pkgs.socat}/bin/socat \
+      "TCP4-LISTEN:${toString config.services.dsh.port},bind=$ip,fork,reuseaddr" \
+      "TCP4:127.0.0.1:${toString config.services.dsh.port}"
+  '';
 
   # Frozen TUI composition — kernel and TUI bundle assembled in one hoisted
   # node_modules tree, so the two-copy structure behind the live TUI crash
@@ -266,13 +291,14 @@ in
     };
 
     # loopback: bind 127.0.0.1, front it with Tailscale Serve (briefcase).
-    # tailscale: bind the interface IPv4 resolved at service start and open
-    # the port in the host firewall (picobox). Upstream rejects wildcard
-    # bind addresses, so there is no all-interfaces option.
+    # tailscale: the web still binds loopback — dsh-pocket dials 127.0.0.1
+    # unconditionally, and upstream accepts only one concrete --host — while
+    # dsh-web-forward.service binds the interface IPv4 resolved at start and
+    # forwards to it; the host firewall gates reachability (picobox).
     web.bind = lib.mkOption {
       type = lib.types.enum [ "loopback" "tailscale" ];
       default = "loopback";
-      description = "what the web service binds: the loopback literal or the resolved tailscale0 IPv4";
+      description = "what serves the port: the web on loopback alone, or a forwarder exposing the resolved tailscale0 IPv4";
     };
   };
 
@@ -314,8 +340,8 @@ in
     # was migrated and removed. The NixOS services.dsh module is not
     # used here: it runs from /var/lib/dsh as a DynamicUser with
     # ProtectHome=true, which cannot read ~/.dsh. web.bind decides the
-    # listening story (see dshWebEntry): loopback leaves reachability to
-    # Tailscale Serve, tailscale to the host firewall on tailscale0.
+    # listening story: loopback leaves reachability to Tailscale Serve,
+    # tailscale to dsh-web-forward plus the host firewall on tailscale0.
     #
     # Composed web service package: services.dsh.package defaults to a
     # package composed from this bare kernel plus the declared profiles.
@@ -347,8 +373,8 @@ in
           bundles = dshWebBundles;
           mode = "mutable";
         };
-        # Loopback literal for web.bind = "loopback"; tailscale mode ignores
-        # it — dshWebEntry binds the resolved interface IPv4 instead.
+        # The web always binds loopback (dsh-pocket dials 127.0.0.1
+        # unconditionally); tailscale bind mode only adds the forwarder.
         listenAddress = "127.0.0.1";
         port = 3080;
       };
@@ -357,6 +383,23 @@ in
       # command so the runtime-resolved Tailscale authority reaches DSH.
       systemd.user.services.dsh-web.Service.ExecStart =
         lib.mkForce [ "${dshWebEntry}" ];
+    })
+
+    # tailscale bind mode: expose the loopback web to the tailnet through a
+    # forwarder bound to the resolved interface IPv4 (see dshForwardEntry).
+    (lib.mkIf (cfg.dsh.web.enable && cfg.dsh.web.bind == "tailscale") {
+      systemd.user.services.dsh-web-forward = {
+        Unit = {
+          Description = "dsh web tailscale0 forwarder";
+          After = [ "dsh-web.service" ];
+        };
+        Service = {
+          ExecStart = "${dshForwardEntry}";
+          Restart = "on-failure";
+          RestartSec = "2s";
+        };
+        Install.WantedBy = [ "default.target" ];
+      };
     })
   ];
 }
