@@ -18,7 +18,7 @@
 }:
 
 let
-  version = "0.1.5547";
+  version = "0.1.6009";
 
   # Upstream ships two independent Linux artifacts per release, and they are
   # not two entry points into one build:
@@ -42,11 +42,11 @@ let
     {
       "x86_64-linux" = fetchurl {
         url = "https://github.com/yetone/magpie-releases/releases/download/v${version}/magpie-linux-amd64";
-        hash = "sha256-x2hSRmAw5VQujI3IfLuAVCa3pdNf0HtmDXTLgWjpFko=";
+        hash = "sha256-fffp+XNeruO8Ut/MAMmHYTLl2MstEW6h6HZUd7nCHRE=";
       };
       "aarch64-linux" = fetchurl {
         url = "https://github.com/yetone/magpie-releases/releases/download/v${version}/magpie-linux-arm64";
-        hash = "sha256-D6T9BJQhJ7dyX2t+XD6JPG9l7iYFp+dJ18t5ED/gaqU=";
+        hash = "sha256-Ci6IWrn+Hj3tUPPocy+/g26u7uQPZxKZcfyUCbUuQQM=";
       };
     }
     .${stdenv.hostPlatform.system} or (throw "magpie: unsupported system ${stdenv.hostPlatform.system}");
@@ -55,11 +55,11 @@ let
     {
       "x86_64-linux" = fetchurl {
         url = "https://github.com/yetone/magpie-releases/releases/download/v${version}/magpie-cli-linux-amd64";
-        hash = "sha256-HZBLzWW38mQ4r6AhTdPkpcgHiVXJxUEAUg30GPtrg8A=";
+        hash = "sha256-WxOlIMwNNQ3MMwoTejPYpJPBEJlHoFyM66HomTP9Zl0=";
       };
       "aarch64-linux" = fetchurl {
         url = "https://github.com/yetone/magpie-releases/releases/download/v${version}/magpie-cli-linux-arm64";
-        hash = "sha256-lGaKf+PswEMCP+U91shTIej11KvUFitTE+tMwSs3Z/I=";
+        hash = "sha256-9FjlUbS228eAWfKOZwm1zNLHw0AABZCLNt1d6nWnmSw=";
       };
     }
     .${stdenv.hostPlatform.system} or (throw "magpie: unsupported system ${stdenv.hostPlatform.system}");

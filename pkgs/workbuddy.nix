@@ -8,8 +8,8 @@ let
   #   https://copilot.tencent.com/v2/update?platform=workbuddy-linux-x64-deb
   # The deb filename embeds "-<rev>"; `rev` is kept separate so
   # update-versions.sh can rewrite both fields independently.
-  version = "5.11.6.44396970";
-  rev = "0f347fd9";
+  version = "5.11.8.45417984";
+  rev = "2cb2a2cb";
 
   # nixpkgs' patchelf 0.19.x SIGABRTs while running --set-rpath on the
   # bundled python runtime binary (resources/runtime/python/bin/
@@ -38,7 +38,7 @@ let
 
     src = pkgs.fetchurl {
       url = "https://download.codebuddy.cn/workbuddy/saas/linux-x64-deb/WorkBuddy-linux-x64-deb-${version}-${rev}.deb";
-      hash = "sha256-Lu/l4ed3vIQSuL/mC5rLTMuiBZWopO7a8SARnjoVbeg=";
+      hash = "sha256-kW0ajgjzOwtjdtb+mdMP4+FbpoCgP36+UCN+6NdXaiI=";
     };
 
     nativeBuildInputs = with pkgs; [
