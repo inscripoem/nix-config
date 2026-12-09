@@ -3,6 +3,7 @@ final: prev: {
   # plasma-wayland-protocols lives under kdePackages in nixpkgs, not top level.
   hermes = final.callPackage ./hermes/default.nix {
     plasma-wayland-protocols = final.kdePackages.plasma-wayland-protocols;
+    mcpp = final.mcpp-tool;
   };
   # Out-of-tree kernel module built against linuxPackages_latest (the
   # briefcase kernel per base/kernel.nix). hermes.nix callPackages it again
@@ -18,6 +19,10 @@ final: prev: {
   magpie = final.callPackage ./magpie.nix { };
   notion-electron = final.callPackage ./notion-electron.nix { };
   zcode-cli = final.callPackage ./zcode-cli.nix { };
+  # mcpp-community's C++ build tool, distinct from nixpkgs' `mcpp` C
+  # preprocessor (which xrdb/souffle/zeroc-ice consume); do not shadow that
+  # attribute. Only pkgs/hermes uses this one.
+  mcpp-tool = final.callPackage ./mcpp/default.nix { };
   glances = final.callPackage ./glances.nix { originalGlances = prev.glances; };
   ene-fanctl = final.callPackage ./ene-fanctl.nix { };
 

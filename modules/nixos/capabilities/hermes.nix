@@ -99,7 +99,7 @@ let
   # the streaming CLI under a distinct name instead.
   hermesStream = pkgs.runCommand "hermes-stream" {
     meta.mainProgram = "hermes-stream";
-    meta.description = "CLI for the Hermes streaming host (alias of hermes 0.7.0)";
+    meta.description = "CLI for the Hermes streaming host (alias of hermes 0.8.0)";
   } ''
     mkdir -p $out/bin
     ln -s ${hermes}/bin/hermes $out/bin/hermes-stream

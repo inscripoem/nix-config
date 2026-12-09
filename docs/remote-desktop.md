@@ -20,7 +20,7 @@ rollback is just `git revert` + `nhs switch`.
 | Source | Responsibility |
 |---|---|
 | [Hermes capability](../modules/nixos/capabilities/hermes.nix) | System/user service handoff, polkit rule, firewall ports, declarative settings (`capture`, `virtual_display_backend`), greeter wrapper, watchdog, uinput + udev rules, wl-clipboard for clipboard sync |
-| [Hermes package](../pkgs/hermes/default.nix) | Upstream 0.7.0 source build; modeled on nixpkgs' sunshine derivation; updated by `scripts/update-versions.sh --only=hermes` |
+| [Hermes package](../pkgs/hermes/default.nix) | Upstream 0.8.0 source build: mcpp workspace over a reconstructed `.toolchain`, bun for the web UI, static Boost 1.92 and the vendored ffmpeg archives; updated by `scripts/update-versions.sh --only=hermes` (the mcpp bundle has its own `mcpp` target) |
 | [Display managers](../modules/nixos/desktop/display-managers.nix) | greetd + Dux Greeter (niri greeter session) and default `niri` session |
 | [WiFi profiles](../modules/nixos/capabilities/wifi-profiles.nix) | NetworkManager connections available before login |
 | [Tailscale capability](../modules/nixos/capabilities/tailscale.nix) | Tailnet connectivity |

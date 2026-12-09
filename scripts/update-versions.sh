@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Update workbuddy, cc-switch, magpie, siyuan, ww-manager, notion-electron,
-# zcode-cli, hermes, dsh, dsh-orca-hooks and ene-fanctl to their latest
+# zcode-cli, mcpp, hermes, dsh, dsh-orca-hooks and ene-fanctl to their latest
 # upstream versions, and update linuxqq-wayland-fix with its tested QQ pin.
 # `dsh` also moves the pinned deepseek-harness flake input, gated on the
 # upstream TUI's peer range and a turn smoke test.
@@ -9,9 +9,9 @@
 # Options:
 #   --dry-run       Show what would change without modifying files.
 #   --only=<names>  Comma-separated subset of {workbuddy,cc-switch,magpie,
-#                   siyuan,ww-manager,notion-electron,zcode-cli,hermes,hermes-kms,dsh,
+#                   siyuan,ww-manager,notion-electron,zcode-cli,mcpp,hermes,hermes-kms,dsh,
 #                   dsh-orca-hooks,ene-fanctl,qq}. `notion` is accepted
-#                   as an alias for notion-electron. Defaults to all thirteen;
+#                   as an alias for notion-electron. Defaults to all fourteen;
 #                   unknown names are an error.
 #   --verbose       Full per-package detail (the old multi-line format).
 #   -h, --help      Show this help.
@@ -22,10 +22,10 @@
 # Hack, which renders thin and misaligned — do not reintroduce it.
 #   followed by a one-line tally. Colors and the transient in-place
 #   "checking" label are TTY-only; piped output is plain lines.
-# Requirements: curl, jq, git, nix (flakes), nix-prefetch-url, npm, sed,
-# python3. The hermes section additionally shells out to nixpkgs on demand
-# (nixpkgs#nodejs for the lockfile regen, nixpkgs#nix-prefetch-git for the
-# submodule-tree hashes) instead of relying on host tools.
+# Requirements: curl, jq, git, nix (flakes), nix-prefetch-url, sed, python3.
+# The hermes section resolves its fixed-output hashes by building the
+# derivation with a sentinel hash and reading the `got:` line, so it needs
+# no host tool beyond nix itself.
 
 set -euo pipefail
 
@@ -182,7 +182,7 @@ done
 # Normalize aliases: `notion` → `notion-electron` (the package's pname),
 # and reject unknown names so a typo cannot silently check nothing.
 KNOWN_PKGS=(workbuddy cc-switch magpie siyuan ww-manager notion-electron
-            zcode-cli hermes hermes-kms dsh dsh-orca-hooks ene-fanctl qq)
+            zcode-cli mcpp hermes hermes-kms dsh dsh-orca-hooks ene-fanctl qq)
 if [[ -n "$ONLY" ]]; then
   IFS=, read -ra items <<< "$ONLY"
   normalized=""
@@ -1018,25 +1018,83 @@ if should_update "qq"; then
   fi
 fi
 
+# ── mcpp ─────────────────────────────────────────────────────────────
+# mcpp-community/mcpp, the prebuilt C++23 build tool that drives the Hermes
+# 0.8.0 workspace (pkgs/mcpp/default.nix). Hermes pins an exact bundle:
+# scripts/prepare-mcpp-ci.sh asserts `mcpp --version`. Follow that pin from
+# the latest Hermes release instead of GitHub's newest mcpp, so the tool
+# cannot drift ahead of the host that was validated against it.
+
+if should_update "mcpp"; then
+  status_begin "mcpp"
+  mcpp_nix="$REPO_ROOT/pkgs/mcpp/default.nix"
+  mcpp_current=$(grep -m1 '^  version = ' "$mcpp_nix" | grep -oP '[\d.]+')
+
+  if command -v gh &>/dev/null; then
+    hm_latest=$(gh api repos/MrOz59/Hermes/releases/latest --jq '.tag_name' | sed 's/^v//')
+    mcpp_version=$(gh api "repos/MrOz59/Hermes/contents/scripts/prepare-mcpp-ci.sh?ref=v${hm_latest}" --jq '.content' \
+      | base64 -d | sed -n 's/^version=\([0-9.]*\)$/\1/p' | head -1)
+  else
+    if [[ -n "${GITHUB_TOKEN:-}" ]]; then
+      hm_json=$(curl -sf --max-time 10 -H "Authorization: Bearer $GITHUB_TOKEN" "https://api.github.com/repos/MrOz59/Hermes/releases/latest" || true)
+    else
+      hm_json=$(curl -sf --max-time 10 "https://api.github.com/repos/MrOz59/Hermes/releases/latest" || true)
+    fi
+    if [[ -z "$hm_json" ]]; then
+      die "Failed to reach GitHub API. Check your network or set GITHUB_TOKEN."
+    fi
+    hm_latest=$(echo "$hm_json" | jq -r '.tag_name' | sed 's/^v//')
+    mcpp_version=$(curl -sf "https://raw.githubusercontent.com/MrOz59/Hermes/v${hm_latest}/scripts/prepare-mcpp-ci.sh" \
+      | sed -n 's/^version=\([0-9.]*\)$/\1/p' | head -1)
+  fi
+  [[ -n "$mcpp_version" ]] || die "could not read the mcpp pin from Hermes v${hm_latest}"
+
+  vnote "current : $mcpp_current"
+  vnote "pinned  : $mcpp_version (Hermes v$hm_latest)"
+
+  if [[ "$mcpp_version" == "$mcpp_current" ]]; then
+    pkg_up "mcpp" "$mcpp_current"
+  elif [[ "$DRY_RUN" == true ]]; then
+    pkg_dry "mcpp" "$mcpp_current → $mcpp_version (Hermes v$hm_latest)"
+  else
+    older=$(printf '%s\n%s\n' "$mcpp_version" "$mcpp_current" | sort -V | head -1)
+    if [[ "$older" == "$mcpp_version" ]]; then
+      pkg_skip "mcpp" "Hermes pins $mcpp_version, older than local $mcpp_current"
+    else
+      pkg_bump "mcpp" "$mcpp_current → $mcpp_version (Hermes v$hm_latest)"
+      mcpp_url="https://github.com/mcpp-community/mcpp/releases/download/v${mcpp_version}/mcpp-${mcpp_version}-linux-x86_64.tar.gz"
+      note "prefetching release bundle ..."
+      mcpp_hash=$(nix store prefetch-file --json "$mcpp_url" 2>/dev/null | jq -r '.hash')
+      if [[ -z "$mcpp_hash" || "$mcpp_hash" == "null" ]]; then
+        die "mcpp prefetch failed for $mcpp_url"
+      fi
+      update_nix_field "$mcpp_nix" "version" "$mcpp_version"
+      update_nix_field "$mcpp_nix" "hash" "$mcpp_hash"
+    fi
+  fi
+fi
+
 # ── hermes ───────────────────────────────────────────────────────────
 # MrOz59/Hermes (Apollo-derived streaming host), pkgs/hermes/default.nix.
-# Three pins move together on a bump:
+# Since 0.8.0 the upstream build is mcpp+bun rather than CMake+npm, so a
+# bump moves these pins:
 #   - the source tree, fetched WITH submodules (vendored static ffmpeg,
-#     moonlight-common-c, glad). nix-prefetch-url cannot fetch submodule
-#     trees, so this hash comes from nix-prefetch-git.
-#   - the libvirtualhid FetchContent commit, mirrored from
-#     cmake/compile_definitions/linux.cmake — read out of the NEW source so
-#     the pin stays in lockstep with upstream.
-#   - the vendored package-lock.json: upstream ships none (Arch resolves
-#     online at build time), so it is regenerated here from the new
-#     package.json, which also changes the ui npmDepsHash.
+#     moonlight-common-c, glad);
+#   - the libvirtualhid commit, read from scripts/prepare-mcpp-linux-sdk.sh
+#     at the new tag so the pin stays in lockstep with upstream;
+#   - the source hash (Fixed-output gitSrc);
+#   - the bun web-dependency hash (Fixed-output webDeps).
+# The mcpp bundle itself has its own target (mcpp).
+# nix-prefetch-git tolerates a failed submodule update, so a flaky network
+# can produce a hash-consistent but incomplete tree; the package's
+# postPatch fails loudly on that, and the run must simply be repeated.
 
 if should_update "hermes"; then
   status_begin "hermes"
   hm_nix="$REPO_ROOT/pkgs/hermes/default.nix"
-  hm_lock="$REPO_ROOT/pkgs/hermes/package-lock.json"
   hm_attr=".nixosConfigurations.briefcase.pkgs.hermes"
   hm_current=$(grep -m1 '^  version = ' "$hm_nix" | grep -oP '[\d.]+')
+  hm_fake="sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
 
   if command -v gh &>/dev/null; then
     hm_version=$(gh api repos/MrOz59/Hermes/releases/latest --jq '.tag_name' | sed 's/^v//')
@@ -1062,60 +1120,45 @@ if should_update "hermes"; then
   else
     pkg_bump "hermes" "$hm_current → $hm_version"
 
-    hm_tmp=$(mktemp -d)
-
-    # 1. vendored npm lockfile, regenerated from the new package.json with
-    #    the same nodejs the build sandbox uses (buildNpmPackage default).
-    note "regenerating package-lock.json ..."
-    curl -sf "https://raw.githubusercontent.com/MrOz59/Hermes/v${hm_version}/package.json" \
-      -o "$hm_tmp/package.json" || die "could not download the v${hm_version} package.json"
-    (cd "$hm_tmp" && nix shell nixpkgs#nodejs -c npm install --package-lock-only --ignore-scripts >/dev/null 2>&1) \
-      || die "npm lockfile regeneration failed"
-    [[ -s "$hm_tmp/package-lock.json" ]] || die "npm wrote no package-lock.json"
-    cp "$hm_tmp/package-lock.json" "$hm_lock"
-
-    # 2. libvirtualhid commit + hash, read from the new source so the pin
-    #    cannot drift from upstream's cmake.
+    # 1. libvirtualhid commit, read from the new tag's SDK script.
     note "pinning libvirtualhid ..."
-    hm_vhid_rev=$(curl -sf "https://raw.githubusercontent.com/MrOz59/Hermes/v${hm_version}/cmake/compile_definitions/linux.cmake" \
-      | sed -n 's/.*GIT_TAG \([0-9a-f]\{40\}\).*/\1/p' | head -1)
-    [[ -n "$hm_vhid_rev" ]] || die "could not read libvirtualhid GIT_TAG from v${hm_version}"
-    hm_vhid_b32=$(nix shell nixpkgs#nix-prefetch-git -c nix-prefetch-git \
-      --url https://github.com/MrOz59/libvirtualhid.git --rev "$hm_vhid_rev" 2>/dev/null \
-      | jq -r .sha256) || die "libvirtualhid prefetch failed"
-    hm_vhid_sri=$(nix hash to-sri --extra-experimental-features nix-command --type sha256 "$hm_vhid_b32")
-    hm_old_vhid_rev=$(grep -m1 -A3 'repo = "libvirtualhid"' "$hm_nix" | grep -oP 'rev = "\K[0-9a-f]{40}')
-    hm_old_vhid_hash=$(grep -m1 -A5 'repo = "libvirtualhid"' "$hm_nix" | grep -oP 'hash = "\Ksha256-[^"]+')
-    sed -i "s|rev = \"$hm_old_vhid_rev\"|rev = \"$hm_vhid_rev\"|" "$hm_nix"
-    sed -i "s|hash = \"$hm_old_vhid_hash\"|hash = \"$hm_vhid_sri\"|" "$hm_nix"
-
-    # 3. source hash (submodule tree, same reason as above)
-    note "prefetching source with submodules ..."
-    hm_src_b32=$(nix shell nixpkgs#nix-prefetch-git -c nix-prefetch-git \
-      --url https://github.com/MrOz59/Hermes.git --rev "v${hm_version}" --fetch-submodules 2>/dev/null \
-      | jq -r .sha256) || die "Hermes source prefetch failed"
-    hm_src_sri=$(nix hash to-sri --extra-experimental-features nix-command --type sha256 "$hm_src_b32")
-    hm_old_src_hash=$(grep -m1 -A6 'repo = "Hermes"' "$hm_nix" | grep -oP 'hash = "\Ksha256-[^"]+')
-    sed -i "s|hash = \"$hm_old_src_hash\"|hash = \"$hm_src_sri\"|" "$hm_nix"
-
-    # 4. ui npmDepsHash: the lockfile changed, so the fixed-output hash
-    #    necessarily did too. Round-trip a build of the ui derivation and
-    #    read the `got:` line from the mismatch (the npm-deps drv name
-    #    contains hermes-ui, so this failure is unambiguous).
-    note "resolving ui npmDepsHash ..."
-    hm_got=$(nix build "$hm_attr.ui" --no-link --option builders "" 2>&1 \
-      | grep -oP 'got:\s+sha256-\S+' | head -1 | grep -oP 'sha256-\S+')
-    if [[ -z "$hm_got" ]]; then
-      die "could not read the ui npmDepsHash from the build error" \
-        "run: nix build ${hm_attr}.ui --no-link"
+    if command -v gh &>/dev/null; then
+      hm_sdk=$(gh api "repos/MrOz59/Hermes/contents/scripts/prepare-mcpp-linux-sdk.sh?ref=v${hm_version}" --jq '.content' | base64 -d)
+    else
+      hm_sdk=$(curl -sf "https://raw.githubusercontent.com/MrOz59/Hermes/v${hm_version}/scripts/prepare-mcpp-linux-sdk.sh" || true)
     fi
-    hm_old_npm=$(grep -m1 'npmDepsHash = ' "$hm_nix" | grep -oP 'sha256-[^"]+')
-    sed -i "s|npmDepsHash = \"$hm_old_npm\"|npmDepsHash = \"$hm_got\"|" "$hm_nix"
+    hm_vhid_rev=$(printf '%s\n' "$hm_sdk" | sed -n 's/^revision=\([0-9a-f]\{40\}\)/\1/p' | head -1)
+    [[ -n "$hm_vhid_rev" ]] || die "could not read the libvirtualhid revision from v${hm_version}"
+    hm_old_vhid_rev=$(grep -m1 -A2 'repo = "libvirtualhid"' "$hm_nix" | grep -oP 'rev = "\K[0-9a-f]{40}')
+    if [[ "$hm_vhid_rev" != "$hm_old_vhid_rev" ]]; then
+      sed -i "s|rev = \"$hm_old_vhid_rev\"|rev = \"$hm_vhid_rev\"|" "$hm_nix"
+      sed -i "/repo = \"libvirtualhid\"/,/hash = \"/{s|hash = \"sha256-[^\"]*\"|hash = \"${hm_fake}\"|}" "$hm_nix"
+      hm_vhid_got=$(nix build "$hm_attr.libvirtualhid" --no-link --option builders "" 2>&1 \
+        | grep -oP 'got:\s+sha256-\S+' | head -1 | grep -oP 'sha256-\S+')
+      [[ -n "$hm_vhid_got" ]] || die "could not read the libvirtualhid hash from the build error"
+      sed -i "/repo = \"libvirtualhid\"/,/hash = \"/{s|hash = \"sha256-[^\"]*\"|hash = \"${hm_vhid_got}\"|}" "$hm_nix"
+    fi
 
-    rm -rf "$hm_tmp"
+    # 2. source hash, submodules included.
+    note "prefetching source with submodules ..."
+    update_nix_field "$hm_nix" "version" "$hm_version"
+    sed -i "/repo = \"Hermes\"/,/hash = \"/{s|hash = \"sha256-[^\"]*\"|hash = \"${hm_fake}\"|}" "$hm_nix"
+    hm_src_got=$(nix build "$hm_attr.gitSrc" --no-link --option builders "" 2>&1 \
+      | grep -oP 'got:\s+sha256-\S+' | head -1 | grep -oP 'sha256-\S+')
+    [[ -n "$hm_src_got" ]] || die "could not read the source hash from the build error"
+    sed -i "/repo = \"Hermes\"/,/hash = \"/{s|hash = \"sha256-[^\"]*\"|hash = \"${hm_src_got}\"|}" "$hm_nix"
 
-    # 5. full verification build, local by repo policy (section 6 of
-    #    AGENTS.md) — a bump that does not build is not an update.
+    # 3. bun web-dependency hash. The lockfile pins the whole node_modules
+    #    tree, so its fixed-output hash moves with any dependency change.
+    note "resolving bun web dependency hash ..."
+    hm_old_web=$(grep -m1 'outputHash = ' "$hm_nix" | grep -oP 'sha256-[^"]+')
+    sed -i "s|outputHash = \"$hm_old_web\"|outputHash = \"$hm_fake\"|" "$hm_nix"
+    hm_web_got=$(nix build "$hm_attr.webDeps" --no-link --option builders "" 2>&1 \
+      | grep -oP 'got:\s+sha256-\S+' | head -1 | grep -oP 'sha256-\S+')
+    [[ -n "$hm_web_got" ]] || die "could not read the webDeps hash from the build error"
+    sed -i "s|outputHash = \"$hm_fake\"|outputHash = \"$hm_web_got\"|" "$hm_nix"
+
+    # 4. full verification build, local by repo policy (AGENTS.md §6).
     note "verifying build ..."
     nix build "$hm_attr" --no-link --option builders "" \
       || die "hermes v${hm_version} failed to build; hashes above were applied but the build is broken"
