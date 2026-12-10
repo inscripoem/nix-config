@@ -196,50 +196,7 @@ let
 
   nixosConfigurations = nixpkgs.lib.mapAttrs (name: spec:
     mkNixos (spec // { inherit name; })
-  ) nixosHosts // {
-    # Temporary live-debug ISO for the hard-freeze control experiment
-    # (docs/hard-hang-cstate.md, freeze series 2026-11): a pristine installer
-    # environment carrying ONLY the freeze-debug kernel params (netconsole to
-    # the ESP32 watchdog + loglevel=7) and the same latest kernel series as
-    # briefcase, so the kernel-version axis stays identical. Booted overnight
-    # as a control against the configured system:
-    #   * live env freezes too -> configuration and install layers are
-    #     excluded; suspicion moves to firmware/hardware.
-    #   * live env survives -> the configuration layer becomes the prime
-    #     suspect; bisect by nights (suspend services, toggle kernelParams
-    #     one at a time).
-    # The ESP32 watchdog stays quiet all night (no heartbeat service on
-    # live -> the "ping alive, heartbeat lost" notify branch), then pushes
-    # recovery-exhausted alerts to ntfy if the live env freezes.
-    # Build: nix build .#nixosConfigurations.live-debug.config.system.build.isoImage
-    # NOTE: remove this entry once the freeze root cause is found.
-    live-debug = nixpkgs.lib.nixosSystem {
-      system = "x86_64-linux";
-      modules = [
-        "${nixpkgs}/nixos/modules/installer/cd-dvd/installation-cd-minimal.nix"
-        ({ lib, pkgs, ... }: {
-          # Same kernel series as briefcase (linuxPackages_latest of this
-          # pinned nixpkgs).
-          boot.kernelPackages = lib.mkForce pkgs.linuxPackages_latest;
-          # The installer cd enables zfs support by default; zfs for kernel
-          # 7.3 is marked broken in this nixpkgs snapshot and the live env
-          # has no use for it.
-          boot.supportedFilesystems.zfs = lib.mkForce false;
-          boot.kernelModules = [ "netconsole" ];
-          boot.kernelParams = [
-            # src-ip empty: binds to whatever address enp5s0 gets from DHCP.
-            "netconsole=@/enp5s0,6666@192.168.0.90/"
-            "loglevel=7"
-          ];
-          # Morning forensics over SSH (board netlog/events are also on HTTP
-          # at 192.168.0.90).
-          services.openssh.enable = true;
-          users.users.root.openssh.authorizedKeys.keys =
-            [ (builtins.readFile ../keys/ssh-ed25519.pub) ];
-        })
-      ];
-    };
-  };
+  ) nixosHosts;
 
   # macOS hosts use only fields consumed by the Darwin assembler. Deployment
   # stays local (darwin-rebuild); colmena/deploy-rs are NixOS-only.

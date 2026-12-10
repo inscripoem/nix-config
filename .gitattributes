@@ -1,0 +1,5 @@
+# LF everywhere. text=auto turns CRLF into LF when a file is added; eol=lf keeps
+# checkouts LF whatever core.autocrlf is set to on the checking-out machine.
+# Commit ffdce8c (2026-12-03) landed four files with CRLF: their diffs showed
+# every line as changed and 3-way merges of them conflicted whole-file.
+* text=auto eol=lf
