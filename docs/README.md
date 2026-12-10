@@ -17,7 +17,7 @@ selection, module layout, and deployment commands.
 | Magpie plugin browser sign-ins | [Chromium discovery and one-off re-login](magpie-plugin-browser-login.md) |
 | Chinese input | [Rime](rime-nixos.md) |
 | SiYuan packaging | [Workspace permissions](siyuan-workspace-perms.md) |
-| Remote access before login | [Sunshine and SDDM](remote-desktop.md) |
+| Remote desktop and access before login | [Hermes and UU Remote](remote-desktop.md) |
 | Remote build offloading | [nixbuild.net](nixbuild-net.md) |
 | Desktop integration | [XDG portals](xdg-portal.md), [SDDM display variables](sddm-wayland-display.md) |
 | Mixed-DPI X11 scaling | [Steam, WorkBuddy and xwayland-satellite](xwayland-mixed-dpi.md) |

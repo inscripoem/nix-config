@@ -18,7 +18,7 @@
 }:
 
 let
-  version = "0.1.6009";
+  version = "0.1.6109";
 
   # Upstream ships two independent Linux artifacts per release, and they are
   # not two entry points into one build:
@@ -42,11 +42,11 @@ let
     {
       "x86_64-linux" = fetchurl {
         url = "https://github.com/yetone/magpie-releases/releases/download/v${version}/magpie-linux-amd64";
-        hash = "sha256-fffp+XNeruO8Ut/MAMmHYTLl2MstEW6h6HZUd7nCHRE=";
+        hash = "sha256-2LJjtj1q/gw8wKjLqAH2jbVXweKAoMLv4Kk60BTuZqc=";
       };
       "aarch64-linux" = fetchurl {
         url = "https://github.com/yetone/magpie-releases/releases/download/v${version}/magpie-linux-arm64";
-        hash = "sha256-Ci6IWrn+Hj3tUPPocy+/g26u7uQPZxKZcfyUCbUuQQM=";
+        hash = "sha256-3tKuXZ0u8KyMds/JX8VXWUdV7lCucWD26Abs/ZHFS/c=";
       };
     }
     .${stdenv.hostPlatform.system} or (throw "magpie: unsupported system ${stdenv.hostPlatform.system}");
@@ -55,11 +55,11 @@ let
     {
       "x86_64-linux" = fetchurl {
         url = "https://github.com/yetone/magpie-releases/releases/download/v${version}/magpie-cli-linux-amd64";
-        hash = "sha256-WxOlIMwNNQ3MMwoTejPYpJPBEJlHoFyM66HomTP9Zl0=";
+        hash = "sha256-7NTSZpu2YObpCxRNxZ0mEspS1xH2olWu0/MMcGlfMas=";
       };
       "aarch64-linux" = fetchurl {
         url = "https://github.com/yetone/magpie-releases/releases/download/v${version}/magpie-cli-linux-arm64";
-        hash = "sha256-9FjlUbS228eAWfKOZwm1zNLHw0AABZCLNt1d6nWnmSw=";
+        hash = "sha256-zqvqfcaKgpDiYjkT2hJvP7MBtctglXNyXu/tDEjIygE=";
       };
     }
     .${stdenv.hostPlatform.system} or (throw "magpie: unsupported system ${stdenv.hostPlatform.system}");
@@ -120,6 +120,9 @@ stdenv.mkDerivation {
   dontUnpack = true;
   dontConfigure = true;
   dontBuild = true;
+  # strip -S -p corrupts the GUI ELF after patchelf 0.15.2, leaving its
+  # dynamic string table outside the loadable segments (Magpie 0.1.6009).
+  dontStrip = true;
 
   # Libraries ride LD_LIBRARY_PATH instead of an ELF RPATH (see above), added
   # into wrapGAppsHook3's wrapper along with its usual GIO/pixbuf/schema env.

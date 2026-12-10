@@ -1,0 +1,74 @@
+diff --git a/src/auth.rs b/src/auth.rs
+--- a/src/auth.rs
++++ b/src/auth.rs
+@@ -174,4 +174,4 @@
+ pub fn http_client_builder() -> reqwest::ClientBuilder {
+-    let builder = reqwest::Client::builder();
++    let builder = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none());
+     if proxy_enabled() {
+         builder
+diff --git a/src/ws_transport.rs b/src/ws_transport.rs
+--- a/src/ws_transport.rs
++++ b/src/ws_transport.rs
+@@ -47,4 +47,8 @@
+ pub async fn connect(request: Request, timeout: Duration) -> Result<Socket, String> {
++    if std::env::var("UU_REQUIRE_WSS").as_deref() == Ok("1") && request.uri().scheme_str() != Some("wss") {
++        return Err("Encrypted signaling (wss://) is required".into());
++    }
++
+     let client = client()?;
+     match tokio::time::timeout(timeout, connect_with_client(&client, request)).await {
+         Ok(result) => result,
+diff --git a/src/ws_transport_tests.rs b/src/ws_transport_tests.rs
+--- a/src/ws_transport_tests.rs
++++ b/src/ws_transport_tests.rs
+@@ -2,6 +2,49 @@
+ use futures_util::{SinkExt, StreamExt};
+ use tokio::{io::{AsyncRead, AsyncReadExt, AsyncWriteExt}, net::{TcpListener, TcpStream}};
+ use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Message};
++
++#[tokio::test]
++async fn required_wss_rejects_cleartext_before_connecting() {
++    if let Ok(url) = std::env::var("UU_WS_TLS_TEST_ENDPOINT") {
++        let error = connect(request(&url), Duration::from_secs(5)).await.err()
++            .expect("cleartext signaling must fail");
++        assert_eq!(error, "Encrypted signaling (wss://) is required");
++        return;
++    }
++    let origin = TcpListener::bind("127.0.0.1:0").await.unwrap();
++    let url = format!("ws://{}/socket.io/?synthetic-private-query", origin.local_addr().unwrap());
++    let mut child = tokio::process::Command::new(std::env::current_exe().unwrap());
++    child.args(["--exact", "ws_transport::tests::required_wss_rejects_cleartext_before_connecting", "--nocapture"])
++        .env_clear().env("UU_REQUIRE_WSS", "1").env("UU_WS_TLS_TEST_ENDPOINT", url);
++    let output = tokio::time::timeout(Duration::from_secs(10), child.output()).await.unwrap().unwrap();
++    assert!(output.status.success(), "isolated TLS-policy subprocess failed");
++    no_connection(&origin).await;
++}
++
++#[tokio::test]
++async fn rest_redirects_do_not_forward_credentials() {
++    let origin = TcpListener::bind("127.0.0.1:0").await.unwrap();
++    let destination = TcpListener::bind("127.0.0.1:0").await.unwrap();
++    let url = format!("http://{}/api/test", origin.local_addr().unwrap());
++    let location = format!("http://{}/redirect-target", destination.local_addr().unwrap());
++    let server = tokio::spawn(async move {
++        let (mut socket, _) = origin.accept().await.unwrap();
++        let received = read_headers(&mut socket).await;
++        assert_eq!(header(&received, "authorization"), Some("Bearer synthetic-test-credential"));
++        socket.write_all(format!("HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\n\r\n").as_bytes()).await.unwrap();
++    });
++    let mut headers = HeaderMap::new();
++    headers.insert("authorization", "Bearer synthetic-test-credential".parse().unwrap());
++    headers.insert("cookie", "synthetic-test-cookie".parse().unwrap());
++    headers.insert("x-csrf-token", "synthetic-test-csrf".parse().unwrap());
++    let client = crate::auth::http_client_builder().no_proxy().build().unwrap();
++    let response = tokio::time::timeout(Duration::from_secs(5), client.get(url).headers(headers).send())
++        .await.expect("API redirect must not wait on its destination").unwrap();
++    assert_eq!(response.status(), reqwest::StatusCode::FOUND);
++    no_connection(&destination).await;
++    server.await.unwrap();
++}
++
+ 
+ fn request(url: &str) -> Request {
+     let mut request = url.into_client_request().unwrap();

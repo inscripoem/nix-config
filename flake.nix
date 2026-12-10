@@ -49,6 +49,14 @@
       flake = false;
     };
 
+    # Unofficial UU host for niri. Keep the reviewed v0.2.83 commit fixed;
+    # review new releases and the local TLS patch before changing this URL.
+    # The capability consumes upstream's package and module directly.
+    uu-remote-linux = {
+      url = "tarball+https://codeload.github.com/VallierDev/uu-remote-linux/tar.gz/b12b36487953998fbbf2ab739baddee758293965";
+      flake = false;
+    };
+
     # AI coding agents (claude-code, codex, opencode, antigravity-cli, rtk, ...).
     # Intentionally NOT following our nixpkgs: upstream pins its own
     # nixpkgs-unstable to guarantee binary-cache hits via cache.numtide.com.
@@ -185,10 +193,10 @@
     # Intentionally NOT following our nixpkgs: its own pin is irrelevant
     # (the module callPackages from our pkgs), and keeping it lets
     # update-versions.sh read the rev the fix currently tests against.
-    # Pinned to v0.2.24 (commit); bump via scripts/update-versions.sh --only=qq.
+    # Pinned to v0.2.29 (commit); bump via scripts/update-versions.sh --only=qq.
     # Pin the commit, not the tag ref: annotated tag object hashes are
     # invisible to raw.githubusercontent.com.
-    linuxqq-wayland-fix.url = "github:SHORiN-KiWATA/linuxqq-wayland-fix/c04b4ea7bed6ee9c9a4d03ca018c7e6c27f87000";
+    linuxqq-wayland-fix.url = "github:SHORiN-KiWATA/linuxqq-wayland-fix/c54e30d6041d468163eaca075421dd3aea7899db";
 
     # qq pinned to the nixpkgs rev that linuxqq-wayland-fix tests against
     # (the nixpkgs rev in its own flake.lock), so the injected fixes never

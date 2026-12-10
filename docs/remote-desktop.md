@@ -399,3 +399,156 @@ References: [Hermes](https://github.com/MrOz59/Hermes),
 [niri verified to adopt the Apollo-lineage virtual-display path](https://github.com/MrOz59/Hermes/blob/main/docs/compatibility.md)
 (Hermes classifies niri as a wlroots compositor; wlr-output-management v4
 matches niri's advertised version), [Artemis Desktop](https://github.com/wjbeckett/artemis).
+
+## 8. UU Remote on niri
+
+The official Linux client is provided by
+[the uuyc capability](../modules/nixos/capabilities/uuyc.nix) and remains the
+controller for other computers. Its receiving side expects Mutter's
+`org.gnome.Mutter.RemoteDesktop` API, which the current niri revision does
+not implement. Packaging the official binaries therefore does not resolve
+the receiving-side "正在传输画面" state. The official controller's
+intermittent exit-confirmation problem is also still unresolved.
+
+[The uu-remote-linux capability](../modules/nixos/capabilities/uu-remote-linux.nix)
+adds the unofficial receiving host on briefcase. It consumes upstream's
+Nix package and module from the source input pinned to v0.2.83, commit
+`b12b36487953998fbbf2ab739baddee758293965`. The upstream viewer and portal
+backend are excluded; capture uses native Wayland. The desktop host runs
+in the user's `uuremote-native.service` with the graphical session.
+`ConditionUser` excludes other users' service managers.
+
+`modules.capabilities.uu-remote-linux.greeter.enable` adds pre-login access
+and is enabled on briefcase. The system-managed `uuremote-greeter.service`
+runs the same UU binary as the desktop user, not root. Both stages use the
+same `UU_CONFIG` and device identity, so the controller connects to the
+same UU device before and after login. Login and logout replace the host
+process: expect a disconnect during handoff. Automatic reconnection and
+recovery time still need a real client test; reconnect to the same device
+if the client does not recover automatically.
+
+On boot, the greeter service waits for the Wayland compositor and verifies
+that the host user can capture a frame. On desktop startup, the user
+service stops the greeter host before starting its own process. On logout,
+it asynchronously queues the greeter host again; waiting synchronously
+would block the graphical target's own stop operation. Both processes
+hold the same per-user lock, preventing simultaneous hosts from evicting
+each other from the cloud room. A desktop service restart does not start
+a greeter host while the graphical session remains active. Display-manager
+restarts also restart the greeter host. Failed starts retry after five
+seconds; normal handoffs are not subject to a start-count limit.
+
+[The permission helper](../modules/nixos/capabilities/uu-remote-linux-greeter.py)
+runs as root only for preparation and cleanup. It checks socket ownership,
+uses inode-bound file descriptors for ACL changes, and grants the host
+user directory traversal plus access to the selected Wayland socket.
+It does not grant directory listing or access to other private sockets.
+Niri output queries run as the greeter user; capture probes run as the
+desktop user. Command output is bounded and the helper uses isolated
+Python startup. The ACL ledger and session environment file are root-only
+and contain session metadata, not account credentials. Cleanup restores
+the previous ACL and mask. If another process edits an ACL during access,
+unrelated entries are preserved but the temporary mask is reverted; new
+permissions requiring a larger mask must be reapplied afterwards.
+
+The greeter uses `uinput` for input and disables audio. Only the host user's
+access to the greeter Wayland socket is delegated; UU itself never runs
+with root privileges. Account credentials stay in the existing private
+user configuration and are not copied into the greeter account. Normal
+greetd/PAM password login still creates the desktop session.
+
+The service disables guest assistance, port mapping, wallpaper upload,
+the wake-on-LAN helper, and environment proxies. It does not enable the
+optional passwordless unlock fallback. Keyboard and mouse input use
+`/dev/uinput`; this permission can inject into the entire seat, including
+the lock screen. An account-authorized remote controller also has the
+host user's terminal and file-management permissions, including before
+Linux login when greeter access is enabled. The greeter password does not
+separately restrict those tools. This release has
+no server-side switch to disable those two tools, so this configuration
+must not be treated as a screen-sharing-only account boundary.
+
+A static review by one `gpt-6-luna` subagent found two transport policies
+that needed tightening before use: the cloud-provided signaling address
+could use plain WebSocket, and REST requests inherited automatic redirect
+handling. The [local TLS patch](../modules/nixos/capabilities/uu-remote-linux-tls.patch)
+rejects non-WSS signaling before opening a connection when
+`UU_REQUIRE_WSS=1`, which the managed service always sets, and disables
+REST API redirects. The patch includes regression tests using synthetic
+credentials and loopback servers. Normal TLS certificate and hostname
+verification are retained. Manual host processes must also set
+`UU_REQUIRE_WSS=1` to receive the signaling restriction. Do not set a
+custom HTTP API address: upstream allows one, and it would send account
+credentials without TLS.
+
+The review did not establish an anonymous access or privilege-escalation
+path. It does not constitute a complete audit of the C engines, vendored
+dependencies, cryptography, or cloud-side authorization. Account and room
+authorization still depend on NetEase's cloud service. No existing login
+configuration is read or migrated by this Nix module; credentials belong
+in the user's private runtime configuration, never in Nix expressions.
+
+Local validation on briefcase passed the patched package's 477 tests
+(16 skipped), NixOS evaluation, native niri capture at 1920x1080, and
+two-frame H.264 encode probes with CPU and VAAPI. The runtime probes used
+temporary configuration in a network namespace without external network
+access; they did not sign in or start the receiving service. `/dev/uinput`
+was writable, but remote input and complete client connections remain to
+be tested after sign-in.
+
+The isolated `checks.x86_64-linux.uu-remote-greeter` NixOS VM test exercises
+the real host binary with separate greeter and desktop Wayland sessions,
+without any account credentials. It checks both host UIDs, captures both
+sessions, verifies mutual exclusion, desktop restart, repeated login/logout
+handoffs, display-manager restart, and permission revocation. Additional
+helper tests exercise ACL masks, symlink and ownership rejection, socket
+replacement, environment injection rejection, and command-output bounds.
+Run it with `nix build .#checks.x86_64-linux.uu-remote-greeter --no-link`.
+This validates local capture and service orchestration; it does not replace
+a real UU client test across a reboot and password login.
+
+After applying the configuration with `nhs`, open **UU 远程 Linux 被控端登录**
+or run the following in the graphical session and scan the QR code with
+the official UU Remote app:
+
+```sh
+uuremote-server login
+systemctl --user status uuremote-native.service
+uuremote-server doctor
+```
+
+The upstream main window is part of its assistance UI. With assistance
+disabled, the desktop entry deliberately opens `login` instead of `show`.
+The background service waits for credentials without opening a login
+window automatically; an active unit alone does not prove the host is
+signed in or reachable. This host has a separate device identity from
+the official Linux installation. Do not copy a configuration from another
+device.
+
+With greeter access enabled, `systemctl status uuremote-greeter.service`
+is normally inactive while the user's graphical session is active; the
+user service should be running instead. During pre-login the system
+greeter service should be running. After applying the configuration, test
+from one UU controller: connect at the greeter, enter the Linux password,
+reconnect to the same device if necessary, verify desktop picture and
+input, then log out and reconnect at the greeter. Trigger the real logout
+or reboot only when the current desktop work can be interrupted.
+
+For a release update, review the candidate revision, change the commit in
+`flake.nix`, refresh only `uu-remote-linux` in the lock file, and verify
+that the TLS patch and its regression tests still pass. Rebuild the
+package and evaluate briefcase before applying the update. niri support
+is experimental upstream; a successful local capture and encode probe
+does not verify remote keyboard input, audio, or reconnect behavior.
+
+To remove only pre-login access, set
+`modules.capabilities.uu-remote-linux.greeter.enable = false` and apply
+with `nhs`; this restores the original desktop-only user service. To
+remove UU hosting entirely, stop `uuremote-native.service`, set
+`modules.capabilities.uu-remote-linux.enable = false`, and apply with
+`nhs`. The official client and Hermes have independent configuration and
+device identities.
+
+References: [upstream project](https://github.com/VallierDev/uu-remote-linux),
+[reviewed release](https://github.com/VallierDev/uu-remote-linux/releases/tag/v0.2.83),
+[maintainer's plan after the official Linux release](https://github.com/VallierDev/uu-remote-linux/issues/246#issuecomment-7473774964).

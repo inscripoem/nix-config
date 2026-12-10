@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Update workbuddy, cc-switch, magpie, siyuan, ww-manager, notion-electron,
-# zcode-cli, mcpp, hermes, dsh, dsh-orca-hooks and ene-fanctl to their latest
+# zcode-cli, mcpp, hermes, dsh, dsh-orca-hooks, ene-fanctl and uuyc to their latest
 # upstream versions, and update linuxqq-wayland-fix with its tested QQ pin.
 # `dsh` also moves the pinned deepseek-harness flake input, gated on the
 # upstream TUI's peer range and a turn smoke test.
@@ -10,8 +10,8 @@
 #   --dry-run       Show what would change without modifying files.
 #   --only=<names>  Comma-separated subset of {workbuddy,cc-switch,magpie,
 #                   siyuan,ww-manager,notion-electron,zcode-cli,mcpp,hermes,hermes-kms,dsh,
-#                   dsh-orca-hooks,ene-fanctl,qq}. `notion` is accepted
-#                   as an alias for notion-electron. Defaults to all fourteen;
+#                   dsh-orca-hooks,ene-fanctl,qq,uuyc}. `notion` is accepted
+#                   as an alias for notion-electron. Defaults to all packages;
 #                   unknown names are an error.
 #   --verbose       Full per-package detail (the old multi-line format).
 #   -h, --help      Show this help.
@@ -182,7 +182,7 @@ done
 # Normalize aliases: `notion` → `notion-electron` (the package's pname),
 # and reject unknown names so a typo cannot silently check nothing.
 KNOWN_PKGS=(workbuddy cc-switch magpie siyuan ww-manager notion-electron
-            zcode-cli mcpp hermes hermes-kms dsh dsh-orca-hooks ene-fanctl qq)
+            zcode-cli mcpp hermes hermes-kms dsh dsh-orca-hooks ene-fanctl qq uuyc)
 if [[ -n "$ONLY" ]]; then
   IFS=, read -ra items <<< "$ONLY"
   normalized=""
@@ -371,6 +371,57 @@ if should_update "cc-switch"; then
   fi
 fi
 
+# ── uuyc ─────────────────────────────────────────────────────────────
+
+if should_update "uuyc"; then
+  status_begin "uuyc"
+  uuyc_nix="$REPO_ROOT/pkgs/uuyc.nix"
+  uuyc_url=$(sed -n 's/^    url = "\(https:[^"]*\)";$/\1/p' "$uuyc_nix")
+  uuyc_current=$(sed -n 's/^  version = "\([^"]*\)";$/\1/p' "$uuyc_nix")
+  uuyc_current_hash=$(sed -n 's/^    hash = "\([^"]*\)";$/\1/p' "$uuyc_nix")
+
+  # Read the filename and digest from one GET. The endpoint may select a
+  # different release by the time a second request is sent.
+  uuyc_release=$(
+    uuyc_deb=$(mktemp) || exit 1
+    trap 'rm -- "$uuyc_deb"' EXIT
+    asset_url=$(curl --fail --silent --show-error --location \
+      --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 120 \
+      --output "$uuyc_deb" --write-out '%{url_effective}' -- "$uuyc_url") || exit 1
+    asset_path=${asset_url%%\?*}
+    asset_hash=$(nix hash file --type sha256 --sri "$uuyc_deb") || exit 1
+    printf '%s %s\n' "${asset_path##*/}" "$asset_hash"
+  ) || die "could not download and hash the official UU Remote package."
+  read -r uuyc_asset uuyc_hash <<< "$uuyc_release"
+  if [[ ! "$uuyc_asset" =~ ^nrd-uuyc_([0-9]+([.][0-9]+){3}-[0-9]+)_amd64[.]deb$ ]]; then
+    die "unexpected UU Remote release filename: $uuyc_asset"
+  fi
+  uuyc_version=${BASH_REMATCH[1]}
+  vnote "current : $uuyc_current"
+  vnote "latest  : $uuyc_version"
+
+  older=$(printf '%s\n' "$uuyc_current" "$uuyc_version" | sort -V | head -1)
+  if [[ "$uuyc_version" != "$uuyc_current" && "$older" == "$uuyc_version" ]]; then
+    pkg_skip "uuyc" "release $uuyc_version older than local $uuyc_current"
+  elif [[ "$uuyc_version" == "$uuyc_current" && "$uuyc_hash" == "$uuyc_current_hash" ]]; then
+    pkg_up "uuyc" "$uuyc_current"
+  else
+    uuyc_change="$uuyc_current → $uuyc_version"
+    if [[ "$uuyc_version" == "$uuyc_current" ]]; then
+      uuyc_change="$uuyc_version (release digest changed)"
+    fi
+    if [[ "$DRY_RUN" == true ]]; then
+      pkg_dry "uuyc" "$uuyc_change"
+    else
+      sed -i \
+        -e "s|^  version = \".*\";|  version = \"$uuyc_version\";|" \
+        -e "s|^    hash = \".*\";|    hash = \"$uuyc_hash\";|" \
+        "$uuyc_nix"
+      pkg_bump "uuyc" "$uuyc_change"
+    fi
+  fi
+fi
+
 # ── magpie ───────────────────────────────────────────────────────────
 
 if should_update "magpie"; then
@@ -494,9 +545,26 @@ if should_update "siyuan"; then
     arm64_hash=$(nix hash to-sri --extra-experimental-features nix-command "sha256:$arm64_raw" 2>/dev/null | tail -1)
 
     note "prefetching source tree (fetchFromGitHub v${siyuan_version}) ..."
-    src_hash=$(nix --extra-experimental-features 'nix-command flakes' flake prefetch --json "github:siyuan-note/siyuan/v${siyuan_version}" 2>/dev/null | jq -r '.hash')
-    if [[ -z "$src_hash" || "$src_hash" == "null" ]]; then
-      die "nix flake prefetch failed for github:siyuan-note/siyuan/v${siyuan_version}"
+    # nix flake prefetch resolves a tag through api.github.com, whose
+    # anonymous quota is shared per egress IP and easily exhausted (403).
+    # git ls-remote talks to github.com directly; prefetching by the
+    # resolved commit skips the API entirely.
+    src_rev=$(git ls-remote https://github.com/siyuan-note/siyuan \
+      "refs/tags/v${siyuan_version}^{}" | awk '{print $1}' | head -1) || true
+    if [[ -z "$src_rev" ]]; then
+      src_rev=$(git ls-remote https://github.com/siyuan-note/siyuan \
+        "refs/tags/v${siyuan_version}" | awk '{print $1}' | head -1) || true
+    fi
+    if [[ -z "$src_rev" ]]; then
+      die "could not resolve siyuan v${siyuan_version} to a commit" \
+        "(git ls-remote found no refs/tags/v${siyuan_version})."
+    fi
+    src_prefetch=$(nix --extra-experimental-features 'nix-command flakes' \
+      flake prefetch --json "github:siyuan-note/siyuan/${src_rev}" 2>&1) || true
+    src_hash=$(printf '%s\n' "$src_prefetch" | tail -1 | jq -r '.hash // empty' 2>/dev/null) || true
+    if [[ -z "$src_hash" ]]; then
+      die "nix flake prefetch failed for github:siyuan-note/siyuan/${src_rev}" \
+        "$(printf '%s\n' "$src_prefetch" | tail -5)"
     fi
 
     update_nix_field "$siyuan_nix" "version" "$siyuan_version"

@@ -20,5 +20,7 @@
     ./bluetooth.nix
     ./fan-argb.nix
     ./ssh-identity.nix
+    ./uuyc.nix
+    ./uu-remote-linux.nix
   ];
 }

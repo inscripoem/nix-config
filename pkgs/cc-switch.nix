@@ -1,18 +1,18 @@
 { pkgs }:
 
 let
-  version = "4.0.51";
+  version = "4.0.52";
 
   src =
     if pkgs.stdenv.hostPlatform.system == "x86_64-linux" then
       pkgs.fetchurl {
         url = "https://github.com/farion1231/cc-switch/releases/download/v${version}/CC-Switch-v${version}-Linux-x86_64.deb";
-        hash = "sha256-oHnRubFdixUecUgLVSxFAfpPDoWPdNcJdyj4oWyPC0w=";
+        hash = "sha256-ay5nwJsiSipDsvjqNazqLTikHKmeRSAGxzNKlgbz8TM=";
       }
     else if pkgs.stdenv.hostPlatform.system == "aarch64-linux" then
       pkgs.fetchurl {
         url = "https://github.com/farion1231/cc-switch/releases/download/v${version}/CC-Switch-v${version}-Linux-arm64.deb";
-        hash = "sha256-b8t2R6GomfroPjddIrqfL90J2Mtai6h5PWgJzmJTlFg=";
+        hash = "sha256-GQKDRfDpKGE0I8MMJUUts0cNDq0nBnLPGImAFy0GIsU=";
       }
     else
       throw "cc-switch: unsupported system ${pkgs.stdenv.hostPlatform.system}";

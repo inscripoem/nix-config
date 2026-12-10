@@ -411,17 +411,17 @@
         "nixpkgs": "nixpkgs_5"
       },
       "locked": {
-        "lastModified": 1792676678,
-        "narHash": "sha256-7NtwaYYuiBm2Biy4JqYaG1075xhk9DvhpcQ6X99C/t4=",
+        "lastModified": 1796897599,
+        "narHash": "sha256-pYg6qHE9QPNZ90+k7WfUpJP63eHP5LT5Zq71EFy+qJU=",
         "owner": "SHORiN-KiWATA",
         "repo": "linuxqq-wayland-fix",
-        "rev": "c04b4ea7bed6ee9c9a4d03ca018c7e6c27f87000",
+        "rev": "c54e30d6041d468163eaca075421dd3aea7899db",
         "type": "github"
       },
       "original": {
         "owner": "SHORiN-KiWATA",
         "repo": "linuxqq-wayland-fix",
-        "rev": "c04b4ea7bed6ee9c9a4d03ca018c7e6c27f87000",
+        "rev": "c54e30d6041d468163eaca075421dd3aea7899db",
         "type": "github"
       }
     },
@@ -923,6 +923,7 @@
         "rime-wanxiang": "rime-wanxiang",
         "rust-overlay": "rust-overlay",
         "sops-nix": "sops-nix",
+        "uu-remote-linux": "uu-remote-linux",
         "zen-browser": "zen-browser"
       }
     },
@@ -1077,6 +1078,19 @@
         "owner": "numtide",
         "repo": "flake-utils",
         "type": "github"
+      }
+    },
+    "uu-remote-linux": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1796890632,
+        "narHash": "sha256-SM0M1fNAAQokIPZdXdzqpFktXzMTNPbqDG9GgDP6XXI=",
+        "type": "tarball",
+        "url": "https://codeload.github.com/VallierDev/uu-remote-linux/tar.gz/b12b36487953998fbbf2ab739baddee758293965"
+      },
+      "original": {
+        "type": "tarball",
+        "url": "https://codeload.github.com/VallierDev/uu-remote-linux/tar.gz/b12b36487953998fbbf2ab739baddee758293965"
       }
     },
     "uv2nix": {

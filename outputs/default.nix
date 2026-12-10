@@ -87,6 +87,9 @@ let
         modules.capabilities.wifi-profiles.enable = true;
         modules.capabilities.docker.enable = true;
         modules.capabilities.lan-mouse.enable = true;
+        modules.capabilities.uuyc.enable = true;
+        modules.capabilities.uu-remote-linux.enable = true;
+        modules.capabilities.uu-remote-linux.greeter.enable = true;
         modules.capabilities.bluetooth.enable = true;
         modules.capabilities.oom-guard.enable = true;
         modules.capabilities.btrfs-scrub = {
@@ -218,6 +221,10 @@ let
 in
 {
   inherit nixosHosts nixosConfigurations darwinHosts darwinConfigurations;
+
+  checks.x86_64-linux.uu-remote-greeter =
+    nixosConfigurations.briefcase.pkgs.testers.runNixOSTest
+      (import ../tests/uu-remote-greeter.nix { inherit inputs; });
 
   # Registration-completeness and class-usage audit (consumed by
   # `just lint-modules`; see lib/check-registration.nix).
